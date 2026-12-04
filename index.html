@@ -41,6 +41,10 @@ button{cursor:pointer}
 .seg button{border:0;background:transparent;height:34px;padding:0 14px;border-radius:99px;font-size:13px;font-weight:600;color:var(--ink2);white-space:nowrap}
 .seg button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(20,33,61,.12)}
 
+/* interface language */
+.seg.ui{background:transparent;border:1px solid var(--line)}
+.seg.ui button{padding:0 12px}
+
 /* main */
 main{flex:1;display:flex;flex-direction:column;gap:14px;padding:8px max(4vw,18px) 120px;overflow:hidden;max-width:1100px;width:100%;margin:0 auto}
 .live{position:relative;background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);padding:26px 28px 24px 112px;min-height:170px;display:flex;flex-direction:column;justify-content:center;gap:8px;overflow:hidden}
@@ -99,10 +103,14 @@ main{flex:1;display:flex;flex-direction:column;gap:14px;padding:8px max(4vw,18px
 <header class="top">
   <h1 class="brand">Live <i>Translator</i></h1>
   <span class="sp"></span>
-  <div class="seg" id="mode" role="group" aria-label="Translation direction">
-    <button data-m="auto" aria-pressed="true">Auto EN ⇄ RU</button>
+  <div class="seg" id="mode" role="group" data-ta="dirAria">
+    <button data-m="auto" aria-pressed="true" data-t="auto">Auto EN ⇄ RU</button>
     <button data-m="en" aria-pressed="false">EN → RU</button>
     <button data-m="ru" aria-pressed="false">RU → EN</button>
+  </div>
+  <div class="seg ui" id="ui" role="group" data-ta="uiAria" data-tt="uiAria">
+    <button data-u="en" aria-pressed="true">English</button>
+    <button data-u="ru" aria-pressed="false">Русский</button>
   </div>
   <span class="status" id="status"><span class="dot"></span><span id="statusTx">Ready</span></span>
 </header>
@@ -110,39 +118,31 @@ main{flex:1;display:flex;flex-direction:column;gap:14px;padding:8px max(4vw,18px
 <main id="app">
   <section class="live" aria-live="polite">
     <div class="orb" id="orb"></div>
-    <div class="pair" id="livePair">Waiting for the call</div>
-    <div class="now idle" id="liveNow">Press Start, share your screen with system audio, and talk.</div>
+    <div class="pair" id="livePair"></div>
+    <div class="now idle" id="liveNow"></div>
     <div class="src" id="liveSrc"></div>
   </section>
 
   <section class="feedwrap">
-    <div class="feedhead"><h2>Transcript</h2><small id="count"></small></div>
+    <div class="feedhead"><h2 data-t="transcript">Transcript</h2><small id="count"></small></div>
     <div class="feed" id="feed">
-      <div class="empty" id="empty">
-        <b>How it works</b>
-        <ol>
-          <li>Join your Zoom, Teams or Meet call as usual</li>
-          <li>Click <b>Start</b>, pick <b>Entire screen</b> and switch on <b>Also share system audio</b></li>
-          <li>Everyone speaks in turn: English is shown in Russian, Russian in English</li>
-          <li>Share this window in the call so both sides can read along</li>
-        </ol>
-      </div>
+      <div class="empty" id="empty" data-th="how"></div>
     </div>
   </section>
 </main>
 
 <div class="dock">
   <button class="go" id="go"><span class="ic"></span><span id="goTx">Start</span></button>
-  <button class="tool" id="mic" aria-pressed="true" title="Also translate your own voice (from your microphone)"><span class="sw"></span><span class="lbl">My voice</span></button>
-  <button class="tool" id="smaller" title="Smaller text">A−</button>
-  <button class="tool" id="bigger" title="Bigger text">A+</button>
-  <button class="tool" id="dl" title="Download transcript or protocol"><span class="lbl">Download</span><span aria-hidden="true">↓</span></button>
-  <button class="tool" id="copy" title="Copy transcript" aria-label="Copy transcript"><span aria-hidden="true">⧉</span></button>
-  <button class="tool" id="clear" title="Clear transcript" aria-label="Clear transcript"><span aria-hidden="true">✕</span></button>
+  <button class="tool" id="mic" aria-pressed="true" data-tt="micTitle"><span class="sw"></span><span class="lbl" data-t="myVoice">My voice</span></button>
+  <button class="tool" id="smaller" data-tt="smaller">A−</button>
+  <button class="tool" id="bigger" data-tt="bigger">A+</button>
+  <button class="tool" id="dl" data-tt="dlTitle"><span class="lbl" data-t="download">Download</span><span aria-hidden="true">↓</span></button>
+  <button class="tool" id="copy" data-tt="copyTitle" data-ta="copyTitle"><span aria-hidden="true">⧉</span></button>
+  <button class="tool" id="clear" data-tt="clearTitle" data-ta="clearTitle"><span aria-hidden="true">✕</span></button>
 </div>
 <div class="menu" id="menu" role="menu">
-  <button id="dlProto" role="menuitem">Meeting protocol<small>Word file: date, duration, key points in EN and RU, full transcript</small></button>
-  <button id="dlTx" role="menuitem">Transcript<small>Text file: every phrase with time, original and translation</small></button>
+  <button id="dlProto" role="menuitem"><span data-t="mProto">Meeting protocol</span><small data-t="mProtoSub"></small></button>
+  <button id="dlTx" role="menuitem"><span data-t="mTx">Transcript</span><small data-t="mTxSub"></small></button>
 </div>
 <div class="toast" id="toast"></div>
 
@@ -155,21 +155,93 @@ const LANGS = {en:{short:'EN', loc:'en-US'}, ru:{short:'RU', loc:'ru-RU'}};
 const PAIR = ['en','ru'];
 const target = l => l==='en' ? 'ru' : 'en';
 
-const S = {mode:'auto', running:false, cur:'en', micOn:true, lines:[], interim:{en:'',ru:''}, liveTr:'', liveFor:'', autoBroken:false};
+/* ---------- interface language ---------- */
+const I18N = {
+en:{
+  auto:'Auto EN ⇄ RU', dirAria:'Translation direction', uiAria:'Interface language',
+  ready:'Ready', listening:'Listening', stopped:'Stopped', error:'Error', needChrome:'Open in Google Chrome',
+  waitCall:'Waiting for the call', idleHint:'Press Start, share your screen with system audio, and talk.',
+  waitSpeak:'Waiting for someone to speak…', speaking:'speaking',
+  transcript:'Transcript', phrases:n=>n+(n===1?' phrase':' phrases'),
+  how:'<b>How it works</b><ol><li>Join your Zoom, Teams or Meet call as usual</li><li>Click <b>Start</b>, pick <b>Entire screen</b> and switch on <b>Also share system audio</b></li><li>Everyone speaks in turn: English is shown in Russian, Russian in English</li><li>Share this window in the call so both sides can read along</li></ol>',
+  start:'Start', stop:'Stop', myVoice:'My voice', micTitle:'Also translate your own voice (from your microphone)',
+  smaller:'Smaller text', bigger:'Bigger text', download:'Download', dlTitle:'Download transcript or protocol',
+  copyTitle:'Copy transcript', clearTitle:'Clear transcript',
+  mProto:'Meeting protocol', mProtoSub:'Word file: date, duration, key points in EN and RU, full transcript',
+  mTx:'Transcript', mTxSub:'Text file: every phrase with time, original and translation',
+  tCancelled:'Screen sharing was cancelled.', tNoSound:'No sound captured. Choose "Entire screen" and switch on "Also share system audio".',
+  tNoMic:'No microphone access: only the other side will be translated.', tVoiceOn:'Your voice will be translated too.', tVoiceOff:'Your voice is no longer translated.',
+  tNothingCopy:'Nothing to copy yet.', tCopied:'Transcript copied.', tCopyFail:'Could not copy.', tNothingDl:'Nothing to download yet.',
+  tPreparing:'Preparing the protocol…', tProtoDone:'Protocol downloaded.',
+  tAutoNA:'Auto-detect is not supported by this Chrome. Pick EN → RU or RU → EN at the top.',
+  tNeedChrome:'Open this page in Google Chrome on a computer.', tNoDisplay:'This device cannot share system audio. Use Chrome on a computer.',
+  tBlocked:e=>'Chrome blocked speech recognition ('+e+'). Update Chrome and try again.',
+  tOldChrome:'This Chrome cannot read call audio. Update Chrome (Menu → Help → About Google Chrome).',
+  tStopping:e=>'Speech recognition keeps stopping'+(e?' ('+e+')':'')+'. Check the internet and try again.',
+  failed:'⚠ translation unavailable',
+  pTitle:'Meeting protocol', pDate:'Date', pTime:'Time', pDur:'Duration', pLangs:'Languages', pLangsV:'English, Russian', pPhrases:'Phrases',
+  pMin:'min', range:(a,b)=>a+' to '+b, pKey:'Key points', pTranscript:'Transcript', pCols:['Time','Lang','Original','Translation'],
+  pNoSum:'Automatic key points need Chrome’s built-in AI, which is not available on this computer. The full transcript is below.',
+  pNote:'Generated by Live Translator. Machine transcription and translation may contain errors.',
+  txHead:'Live Translator transcript', fProto:'meeting-protocol', fTx:'transcript'
+},
+ru:{
+  auto:'Авто EN ⇄ RU', dirAria:'Направление перевода', uiAria:'Язык интерфейса',
+  ready:'Готов', listening:'Слушаю', stopped:'Остановлено', error:'Ошибка', needChrome:'Откройте в Google Chrome',
+  waitCall:'Ожидание звонка', idleHint:'Нажмите «Старт», включите показ экрана со звуком и говорите.',
+  waitSpeak:'Ждем, пока кто-то заговорит…', speaking:'говорит',
+  transcript:'Транскрипт', phrases:n=>{ const a=n%10, b=n%100; return n+' '+(a===1&&b!==11?'фраза':(a>=2&&a<=4&&(b<12||b>14)?'фразы':'фраз')); },
+  how:'<b>Как это работает</b><ol><li>Подключитесь к созвону в Zoom, Teams или Meet как обычно</li><li>Нажмите <b>Старт</b>, выберите <b>Весь экран</b> и включите <b>Также предоставить доступ к системному звуку</b></li><li>Говорите по очереди: английская речь показывается на русском, русская на английском</li><li>Покажите это окно в созвоне, чтобы обе стороны читали перевод</li></ol>',
+  start:'Старт', stop:'Стоп', myVoice:'Мой голос', micTitle:'Переводить и ваш голос (с микрофона)',
+  smaller:'Шрифт меньше', bigger:'Шрифт больше', download:'Скачать', dlTitle:'Скачать транскрипт или протокол',
+  copyTitle:'Копировать транскрипт', clearTitle:'Очистить транскрипт',
+  mProto:'Протокол встречи', mProtoSub:'Файл Word: дата, длительность, ключевые моменты на EN и RU, полный транскрипт',
+  mTx:'Транскрипт', mTxSub:'Текстовый файл: каждая фраза со временем, оригиналом и переводом',
+  tCancelled:'Показ экрана отменен.', tNoSound:'Звук не захвачен. Выберите «Весь экран» и включите «Также предоставить доступ к системному звуку».',
+  tNoMic:'Нет доступа к микрофону: переводится только собеседник.', tVoiceOn:'Ваш голос тоже переводится.', tVoiceOff:'Ваш голос больше не переводится.',
+  tNothingCopy:'Пока нечего копировать.', tCopied:'Транскрипт скопирован.', tCopyFail:'Не удалось скопировать.', tNothingDl:'Пока нечего скачивать.',
+  tPreparing:'Готовлю протокол…', tProtoDone:'Протокол скачан.',
+  tAutoNA:'Этот Chrome не поддерживает автоопределение. Выберите EN → RU или RU → EN вверху.',
+  tNeedChrome:'Откройте эту страницу в Google Chrome на компьютере.', tNoDisplay:'Это устройство не умеет передавать системный звук. Используйте Chrome на компьютере.',
+  tBlocked:e=>'Chrome заблокировал распознавание речи ('+e+'). Обновите Chrome и попробуйте снова.',
+  tOldChrome:'Этот Chrome не умеет читать звук созвона. Обновите Chrome (Меню → Справка → О браузере Chrome).',
+  tStopping:e=>'Распознавание речи постоянно останавливается'+(e?' ('+e+')':'')+'. Проверьте интернет и попробуйте снова.',
+  failed:'⚠ перевод недоступен',
+  pTitle:'Протокол встречи', pDate:'Дата', pTime:'Время', pDur:'Длительность', pLangs:'Языки', pLangsV:'английский, русский', pPhrases:'Фраз',
+  pMin:'мин', range:(a,b)=>'с '+a+' до '+b, pKey:'Ключевые моменты', pTranscript:'Транскрипт', pCols:['Время','Язык','Оригинал','Перевод'],
+  pNoSum:'Для автоматических ключевых моментов нужен встроенный ИИ Chrome, на этом компьютере он недоступен. Полный транскрипт ниже.',
+  pNote:'Создано в Live Translator. Машинное распознавание и перевод могут содержать ошибки.',
+  txHead:'Транскрипт Live Translator', fProto:'protokol-vstrechi', fTx:'transkript'
+}};
+
+const S = {mode:'auto', running:false, cur:'en', micOn:true, lines:[], interim:{en:'',ru:''}, liveTr:'', liveFor:'', autoBroken:false, ui:'en', statusKey:'ready', statusKind:''};
 let curFs=28;
 let display=null, micStream=null, ctx=null, dest=null, micGain=null, mixTrack=null, recs=[], meterOn=false;
 
-try{ const s=JSON.parse(localStorage.getItem('lt2')||'{}'); if(s.mode) S.mode=s.mode; if(s.mic===false) S.micOn=false; if(s.fs) setFs(s.fs,true); }catch(e){}
-function save(){ try{ localStorage.setItem('lt2', JSON.stringify({mode:S.mode, mic:S.micOn, fs:curFs})); }catch(e){} }
+try{ S.ui = (navigator.language||'').toLowerCase().startsWith('ru') ? 'ru' : 'en'; }catch(e){}
+try{ const s=JSON.parse(localStorage.getItem('lt2')||'{}'); if(s.mode) S.mode=s.mode; if(s.mic===false) S.micOn=false; if(s.fs) setFs(s.fs,true); if(I18N[s.ui]) S.ui=s.ui; }catch(e){}
+function save(){ try{ localStorage.setItem('lt2', JSON.stringify({mode:S.mode, mic:S.micOn, fs:curFs, ui:S.ui})); }catch(e){} }
+const T = k => I18N[S.ui][k];
 
 /* ---------- UI helpers ---------- */
-function setStatus(tx, kind){ const s=$('status'); s.className='status'+(kind?' '+kind:''); $('statusTx').textContent=tx; }
+function setStatus(key, kind){ S.statusKey=key; S.statusKind=kind||''; const s=$('status'); s.className='status'+(kind?' '+kind:''); $('statusTx').textContent=T(key); }
 let toastT; function toast(tx){ const t=$('toast'); t.textContent=tx; t.classList.add('show'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'), 4200); }
 function paintMode(){ for(const b of $('mode').children) b.setAttribute('aria-pressed', b.dataset.m===S.mode); }
 function paintMic(){ $('mic').setAttribute('aria-pressed', S.micOn); }
 function setFs(v,quiet){ curFs=Math.max(18,Math.min(52,v)); document.documentElement.style.setProperty('--fs',curFs+'px'); if(!quiet) save(); }
+function applyUI(){
+  document.documentElement.lang=S.ui;
+  for(const el of document.querySelectorAll('[data-t]')) el.textContent=T(el.dataset.t);
+  for(const el of document.querySelectorAll('[data-th]')) el.innerHTML=T(el.dataset.th);
+  for(const el of document.querySelectorAll('[data-tt]')) el.title=T(el.dataset.tt);
+  for(const el of document.querySelectorAll('[data-ta]')) el.setAttribute('aria-label',T(el.dataset.ta));
+  for(const b of $('ui').children) b.setAttribute('aria-pressed', b.dataset.u===S.ui);
+  $('goTx').textContent=T(S.running?'stop':'start');
+  setStatus(S.statusKey, S.statusKind);
+  render();
+}
 paintMode(); paintMic();
-if(!SR){ setStatus('Open in Google Chrome','err'); }
+if(!SR){ S.statusKey='needChrome'; S.statusKind='err'; }
 
 /* ---------- translation ---------- */
 const translators = {};
@@ -184,7 +256,7 @@ async function translate(text, from){
   try{
     const r=await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl='+from+'&tl='+to+'&q='+encodeURIComponent(text));
     const j=await r.json(); return j[0].map(x=>x[0]).join('');
-  }catch(e){ return '⚠ translation unavailable'; }
+  }catch(e){ return T('failed'); }
 }
 /* live translation of the phrase still being spoken: one request in flight, always the newest text */
 let liveBusy=false, liveSeq=0;
@@ -199,24 +271,24 @@ async function liveTranslate(){
 }
 
 /* ---------- rendering ---------- */
+const dir = l => LANGS[l].short+' → '+LANGS[target(l)].short;
 function renderLive(){
   const lang=S.cur, text=S.interim[lang];
   const now=$('liveNow');
   if(text){
-    $('livePair').textContent = LANGS[lang].short+' → '+LANGS[target(lang)].short+' · speaking';
+    $('livePair').textContent = dir(lang)+' · '+T('speaking');
     now.textContent = (S.liveFor===lang && S.liveTr) ? S.liveTr : '…';
     now.classList.remove('idle');
     $('liveSrc').textContent = text;
   } else {
     const last=S.lines[S.lines.length-1];
     if(last){
-      $('livePair').textContent = LANGS[last.lang].short+' → '+LANGS[target(last.lang)].short;
+      $('livePair').textContent = dir(last.lang);
       now.textContent = last.tr || '…'; now.classList.remove('idle');
       $('liveSrc').textContent = last.orig;
-    } else if(S.running){
-      $('livePair').textContent='Listening'; now.textContent='Waiting for someone to speak…'; now.classList.add('idle'); $('liveSrc').textContent='';
     } else {
-      $('livePair').textContent='Waiting for the call'; now.textContent='Press Start, share your screen with system audio, and talk.'; now.classList.add('idle'); $('liveSrc').textContent='';
+      $('livePair').textContent = T(S.running?'listening':'waitCall');
+      now.textContent = T(S.running?'waitSpeak':'idleHint'); now.classList.add('idle'); $('liveSrc').textContent='';
     }
   }
 }
@@ -227,12 +299,12 @@ function renderFeed(){
   if(!S.lines.length){ f.append(emptyEl); $('count').textContent=''; return; }
   for(const l of S.lines.slice(-300)){
     const r=document.createElement('div'); r.className='row';
-    const c=document.createElement('span'); c.className='chip '+l.lang; c.textContent=LANGS[l.lang].short+' → '+LANGS[target(l.lang)].short;
+    const c=document.createElement('span'); c.className='chip '+l.lang; c.textContent=dir(l.lang);
     const tr=document.createElement('div'); tr.className='tr'; tr.textContent=l.tr||'…';
     const or=document.createElement('div'); or.className='or'; or.textContent=l.orig;
     r.append(c,tr,or); f.append(r);
   }
-  $('count').textContent=S.lines.length+(S.lines.length===1?' phrase':' phrases');
+  $('count').textContent=T('phrases')(S.lines.length);
   if(stick) f.scrollTop=f.scrollHeight;
 }
 function render(){ renderLive(); renderFeed(); }
@@ -288,7 +360,7 @@ function makeRec(lang, track){
       if(S.mode==='auto' && !S.autoBroken && lang!==S.cur && S.interim[lang] && !S.interim[S.cur]) { /* other engine hears nothing: switch */ S.cur=lang; }
       if(lang===S.cur){ renderLive(); if(S.interim[lang]) liveTranslate(); }
     };
-    rec.onerror=e=>{ R.err=e.error; if(e.error==='not-allowed'||e.error==='service-not-allowed'){ R.alive=false; fail('Chrome blocked speech recognition ('+e.error+'). Update Chrome and try again.'); } };
+    rec.onerror=e=>{ R.err=e.error; if(e.error==='not-allowed'||e.error==='service-not-allowed'){ R.alive=false; fail(T('tBlocked')(e.error)); } };
     rec.onend=()=>{
       S.interim[lang]=''; if(lang===S.cur) renderLive();
       if(!R.alive || !S.running) return;
@@ -306,12 +378,8 @@ function makeRec(lang, track){
 function recDied(R, err){
   if(!S.running) return;
   const alive=recs.filter(r=>r.alive);
-  if(S.mode==='auto' && alive.length){
-    S.autoBroken=true; S.cur=alive[0].lang;
-    toast('Auto-detect is not supported by this Chrome. Pick EN → RU or RU → EN at the top.');
-    return;
-  }
-  fail(err && /track|argument|parameter/i.test(String(err)) ? 'This Chrome cannot read call audio. Update Chrome (Menu → Help → About Google Chrome).' : 'Speech recognition keeps stopping'+(R.err?' ('+R.err+')':'')+'. Check the internet and try again.');
+  if(S.mode==='auto' && alive.length){ S.autoBroken=true; S.cur=alive[0].lang; toast(T('tAutoNA')); return; }
+  fail(err && /track|argument|parameter/i.test(String(err)) ? T('tOldChrome') : T('tStopping')(R.err));
 }
 function startRecs(){
   recs.forEach(r=>r.stop()); recs=[]; S.autoBroken=false; S.interim={en:'',ru:''};
@@ -322,15 +390,15 @@ function startRecs(){
 
 /* ---------- audio: call audio from the computer + optionally your microphone ---------- */
 async function start(){
-  if(!SR) return toast('Open this page in Google Chrome on a computer.');
-  if(!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return toast('This device cannot share system audio. Use Chrome on a computer.');
+  if(!SR) return toast(T('tNeedChrome'));
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return toast(T('tNoDisplay'));
   prepTranslators();
   ctx=new AudioContext(); /* created inside the click so Chrome lets it run */
   try{
     display=await navigator.mediaDevices.getDisplayMedia({video:true, audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}, systemAudio:'include', selfBrowserSurface:'exclude'});
-  }catch(e){ ctx.close(); ctx=null; setStatus('Ready'); return toast('Screen sharing was cancelled.'); }
+  }catch(e){ ctx.close(); ctx=null; setStatus('ready'); return toast(T('tCancelled')); }
   const sys=display.getAudioTracks()[0];
-  if(!sys){ display.getTracks().forEach(t=>t.stop()); display=null; ctx.close(); ctx=null; return toast('No sound captured. Choose "Entire screen" and switch on "Also share system audio".'); }
+  if(!sys){ display.getTracks().forEach(t=>t.stop()); display=null; ctx.close(); ctx=null; return toast(T('tNoSound')); }
   display.getTracks().forEach(t=>t.addEventListener('ended', stop));
   if(ctx.state!=='running'){ try{ await ctx.resume(); }catch(e){} }
   dest=ctx.createMediaStreamDestination();
@@ -341,8 +409,8 @@ async function start(){
   mixTrack=dest.stream.getAudioTracks()[0];
   if(!S.sessionStart) S.sessionStart=Date.now();
   S.running=true; document.body.classList.add('running');
-  $('go').classList.add('on'); $('goTx').textContent='Stop';
-  setStatus('Listening','on');
+  $('go').classList.add('on'); $('goTx').textContent=T('stop');
+  setStatus('listening','on');
   startRecs(); meter(an); render();
 }
 async function attachMic(){
@@ -350,7 +418,7 @@ async function attachMic(){
   try{
     micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
     ctx.createMediaStreamSource(micStream).connect(micGain);
-  }catch(e){ S.micOn=false; paintMic(); save(); toast('No microphone access: only the other side will be translated.'); }
+  }catch(e){ S.micOn=false; paintMic(); save(); toast(T('tNoMic')); }
 }
 function stop(){
   if(!S.running && !display) return;
@@ -359,10 +427,10 @@ function stop(){
   [display,micStream].forEach(s=>s&&s.getTracks().forEach(t=>t.stop())); display=null; micStream=null;
   try{ ctx&&ctx.close(); }catch(e){} ctx=null; mixTrack=null;
   S.interim={en:'',ru:''};
-  $('go').classList.remove('on'); $('goTx').textContent='Start'; $('orb').style.setProperty('--lv',1);
-  setStatus('Stopped'); render();
+  $('go').classList.remove('on'); $('goTx').textContent=T('start'); $('orb').style.setProperty('--lv',1);
+  setStatus('stopped'); render();
 }
-function fail(msg){ stop(); setStatus('Error','err'); toast(msg); }
+function fail(msg){ stop(); setStatus('error','err'); toast(msg); }
 function meter(an){
   meterOn=true; const buf=new Uint8Array(an.fftSize), orb=$('orb');
   (function loop(){ if(!meterOn) return; an.getByteTimeDomainData(buf); let m=0; for(const v of buf){ const d=Math.abs(v-128); if(d>m) m=d; }
@@ -372,9 +440,15 @@ function meter(an){
 /* ---------- controls ---------- */
 $('go').onclick=()=> S.running ? stop() : start();
 $('mode').onclick=e=>{ const b=e.target.closest('button'); if(!b||b.dataset.m===S.mode) return; S.mode=b.dataset.m; paintMode(); save(); if(S.running) startRecs(); };
-$('mic').onclick=async()=>{ S.micOn=!S.micOn; paintMic(); save(); if(micGain) micGain.gain.value=S.micOn?1:0; if(S.micOn && S.running) await attachMic(); toast(S.micOn?'Your voice will be translated too.':'Your voice is no longer translated.'); };
+$('ui').onclick=e=>{ const b=e.target.closest('button'); if(!b||b.dataset.u===S.ui) return; S.ui=b.dataset.u; save(); applyUI(); };
+$('mic').onclick=async()=>{ S.micOn=!S.micOn; paintMic(); save(); if(micGain) micGain.gain.value=S.micOn?1:0; if(S.micOn && S.running) await attachMic(); toast(T(S.micOn?'tVoiceOn':'tVoiceOff')); };
 $('smaller').onclick=()=>setFs(curFs-3);
 $('bigger').onclick=()=>setFs(curFs+3);
+$('copy').onclick=async()=>{
+  if(!S.lines.length) return toast(T('tNothingCopy'));
+  const tx=S.lines.map(l=>'['+LANGS[l.lang].short+'] '+l.orig+'\n['+LANGS[target(l.lang)].short+'] '+l.tr).join('\n\n');
+  try{ await navigator.clipboard.writeText(tx); toast(T('tCopied')); }catch(e){ toast(T('tCopyFail')); }
+};
 $('clear').onclick=()=>{ S.lines=[]; S.sessionStart=S.running?Date.now():0; render(); };
 
 /* ---------- downloads: transcript and meeting protocol ---------- */
@@ -389,7 +463,7 @@ function saveFile(name, body, type){
 }
 function transcriptText(){
   const {a,b,min}=span();
-  const head='Live Translator transcript\n'+day(a)+', '+hm(a).slice(0,5)+' to '+hm(b).slice(0,5)+' ('+min+' min)\n\n';
+  const head=T('txHead')+'\n'+day(a)+', '+T('range')(hm(a).slice(0,5),hm(b).slice(0,5))+' ('+min+' '+T('pMin')+')\n\n';
   return head+S.lines.map(l=>'['+hm(l.t)+'] '+LANGS[l.lang].short+': '+l.orig+'\n           '+LANGS[target(l.lang)].short+': '+l.tr).join('\n\n')+'\n';
 }
 async function keyPoints(){
@@ -399,33 +473,33 @@ async function keyPoints(){
     if(await Summarizer.availability()==='unavailable') return null;
     const sm=await Summarizer.create({type:'key-points', format:'plain-text', length:'long', sharedContext:'Transcript of a business video call between English and Russian speakers.'});
     const out=await sm.summarize(en); sm.destroy && sm.destroy();
-    return out.split(/\n+/).map(s=>s.replace(/^[\s*\-\u2022\d.)]+/,'').trim()).filter(Boolean);
+    if(!out || /not available|unavailable/i.test(out.slice(0,120))) return null;
+    return out.split(/\n+/).map(s=>s.replace(/^[\s*\-•\d.)]+/,'').trim()).filter(Boolean);
   }catch(e){ return null; }
 }
 async function protocolDoc(){
   const {a,b,min}=span();
   const pts=await keyPoints();
   let ptsRu=null; if(pts){ ptsRu=[]; for(const p of pts) ptsRu.push(await translate(p,'en')); }
+  const cols=T('pCols');
   const rows=S.lines.map(l=>'<tr><td>'+hm(l.t)+'</td><td>'+LANGS[l.lang].short+'</td><td>'+esc(l.orig)+'</td><td>'+esc(l.tr)+'</td></tr>').join('');
   const list=arr=>'<ul>'+arr.map(p=>'<li>'+esc(p)+'</li>').join('')+'</ul>';
-  const summary = pts ? '<h2>Key points</h2>'+list(pts)+'<h2>\u041a\u043b\u044e\u0447\u0435\u0432\u044b\u0435 \u043c\u043e\u043c\u0435\u043d\u0442\u044b</h2>'+list(ptsRu)
-    : '<p class="note">Automatic key points need Chrome\u2019s built-in AI, which is not available on this computer. The full transcript is below.</p>';
-  return '<html><head><meta charset="utf-8"><title>Meeting protocol</title><style>body{font-family:Calibri,Arial,sans-serif;color:#14213d;font-size:11pt}h1{font-family:Georgia,serif;font-weight:normal;font-size:22pt;margin:0 0 4pt}h2{font-size:13pt;margin:16pt 0 6pt;color:#14213d}.meta td{padding:2pt 12pt 2pt 0}.note{color:#6b7280}table.t{border-collapse:collapse;width:100%}table.t th,table.t td{border:1px solid #d9d2c1;padding:4pt 6pt;vertical-align:top;text-align:left}table.t th{background:#f3eee2}</style></head><body>'
-    +'<h1>Meeting protocol</h1><table class="meta"><tr><td><b>Date</b></td><td>'+day(a)+'</td></tr><tr><td><b>Time</b></td><td>'+hm(a).slice(0,5)+' to '+hm(b).slice(0,5)+'</td></tr><tr><td><b>Duration</b></td><td>'+min+' min</td></tr><tr><td><b>Languages</b></td><td>English, Russian</td></tr><tr><td><b>Phrases</b></td><td>'+S.lines.length+'</td></tr></table>'
-    +summary+'<h2>Transcript</h2><table class="t"><tr><th>Time</th><th>Lang</th><th>Original</th><th>Translation</th></tr>'+rows+'</table>'
-    +'<p class="note">Generated by Live Translator. Machine transcription and translation may contain errors.</p></body></html>';
+  const first = S.ui==='ru' ? [ptsRu,pts] : [pts,ptsRu];
+  const summary = pts ? '<h2>'+esc(T('pKey'))+'</h2>'+list(first[0])+'<h2>'+esc(S.ui==='ru'?I18N.en.pKey:I18N.ru.pKey)+'</h2>'+list(first[1])
+    : '<p class="note">'+esc(T('pNoSum'))+'</p>';
+  const meta=[[T('pDate'),day(a)],[T('pTime'),T('range')(hm(a).slice(0,5),hm(b).slice(0,5))],[T('pDur'),min+' '+T('pMin')],[T('pLangs'),T('pLangsV')],[T('pPhrases'),String(S.lines.length)]]
+    .map(([k,v])=>'<tr><td><b>'+esc(k)+'</b></td><td>'+esc(v)+'</td></tr>').join('');
+  return '<html><head><meta charset="utf-8"><title>'+esc(T('pTitle'))+'</title><style>body{font-family:Calibri,Arial,sans-serif;color:#14213d;font-size:11pt}h1{font-family:Georgia,serif;font-weight:normal;font-size:22pt;margin:0 0 4pt}h2{font-size:13pt;margin:16pt 0 6pt;color:#14213d}.meta td{padding:2pt 12pt 2pt 0}.note{color:#6b7280}table.t{border-collapse:collapse;width:100%}table.t th,table.t td{border:1px solid #d9d2c1;padding:4pt 6pt;vertical-align:top;text-align:left}table.t th{background:#f3eee2}</style></head><body>'
+    +'<h1>'+esc(T('pTitle'))+'</h1><table class="meta">'+meta+'</table>'
+    +summary+'<h2>'+esc(T('pTranscript'))+'</h2><table class="t"><tr>'+cols.map(c=>'<th>'+esc(c)+'</th>').join('')+'</tr>'+rows+'</table>'
+    +'<p class="note">'+esc(T('pNote'))+'</p></body></html>';
 }
 const menu=$('menu');
-$('dl').onclick=e=>{ e.stopPropagation(); if(!S.lines.length) return toast('Nothing to download yet.'); menu.classList.toggle('open'); };
+$('dl').onclick=e=>{ e.stopPropagation(); if(!S.lines.length) return toast(T('tNothingDl')); menu.classList.toggle('open'); };
 document.addEventListener('click',e=>{ if(!menu.contains(e.target)) menu.classList.remove('open'); });
-$('dlTx').onclick=()=>{ menu.classList.remove('open'); saveFile('transcript-'+day(span().a)+'.txt', transcriptText(), 'text/plain;charset=utf-8'); };
-$('dlProto').onclick=async()=>{ menu.classList.remove('open'); toast('Preparing the protocol\u2026'); const doc=await protocolDoc(); saveFile('meeting-protocol-'+day(span().a)+'.doc', '\ufeff'+doc, 'application/msword'); toast('Protocol downloaded.'); };
-$('copy').onclick=async()=>{
-  if(!S.lines.length) return toast('Nothing to copy yet.');
-  const tx=S.lines.map(l=>'['+LANGS[l.lang].short+'] '+l.orig+'\n['+LANGS[target(l.lang)].short+'] '+l.tr).join('\n\n');
-  try{ await navigator.clipboard.writeText(tx); toast('Transcript copied.'); }catch(e){ toast('Could not copy.'); }
-};
-render();
+$('dlTx').onclick=()=>{ menu.classList.remove('open'); saveFile(T('fTx')+'-'+day(span().a)+'.txt', transcriptText(), 'text/plain;charset=utf-8'); };
+$('dlProto').onclick=async()=>{ menu.classList.remove('open'); toast(T('tPreparing')); const doc=await protocolDoc(); saveFile(T('fProto')+'-'+day(span().a)+'.doc', '﻿'+doc, 'application/msword'); toast(T('tProtoDone')); };
+applyUI();
 }
 </script>
 </body>
