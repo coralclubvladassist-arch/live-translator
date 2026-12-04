@@ -64,7 +64,11 @@ main{flex:1;display:flex;flex-direction:column;gap:14px;padding:8px max(4vw,18px
 .feedhead h2{margin:0;font:400 22px/1 "Instrument Serif",Georgia,serif}
 .feedhead small{color:var(--dim);font-size:12px}
 .feed{flex:1;overflow-y:auto;padding:6px 20px 16px;scroll-behavior:smooth}
-.row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;padding:14px 0;border-bottom:1px solid #f0ebdf;animation:in .25s ease-out}
+.row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;padding:16px 0;border-bottom:1px solid #f0ebdf}
+.tail{opacity:.55}
+.live{display:none}
+.feedhead .ttl{display:flex;align-items:center;gap:12px}
+.mini{width:22px;height:22px;border-radius:50%;flex:none;background:radial-gradient(circle at 35% 30%,#fff7e2 0,var(--champ2) 30%,var(--champ) 70%,#a88a4a 100%);box-shadow:0 4px 12px -4px rgba(196,169,107,.8);transform:scale(var(--lv,1));transition:transform .08s linear}
 .row:last-child{border-bottom:0}
 .chip{grid-row:span 2;align-self:start;margin-top:5px;font-size:11px;font-weight:700;letter-spacing:.03em;padding:4px 9px;border-radius:99px;white-space:nowrap}
 .chip.en{background:#f5edd8;color:#8a6d2c}
@@ -117,14 +121,14 @@ main{flex:1;display:flex;flex-direction:column;gap:14px;padding:8px max(4vw,18px
 
 <main id="app">
   <section class="live" aria-live="polite">
-    <div class="orb" id="orb"></div>
+    <div class="orb"></div>
     <div class="pair" id="livePair"></div>
     <div class="now idle" id="liveNow"></div>
     <div class="src" id="liveSrc"></div>
   </section>
 
   <section class="feedwrap">
-    <div class="feedhead"><h2 data-t="transcript">Transcript</h2><small id="count"></small></div>
+    <div class="feedhead"><div class="ttl"><span class="mini" id="orb"></span><h2 data-t="transcript">Transcript</h2></div><small id="count"></small></div>
     <div class="feed" id="feed">
       <div class="empty" id="empty" data-th="how"></div>
     </div>
@@ -259,9 +263,12 @@ async function translate(text, from){
   }catch(e){ return T('failed'); }
 }
 /* live translation of the phrase still being spoken: one request in flight, always the newest text */
-let liveBusy=false, liveSeq=0;
+let liveBusy=false, liveSeq=0, liveTimer=null, lastLive=0;
 async function liveTranslate(){
   if(liveBusy) return;
+  const wait=450-(Date.now()-lastLive);
+  if(wait>0){ if(!liveTimer) liveTimer=setTimeout(()=>{ liveTimer=null; liveTranslate(); }, wait); return; }
+  lastLive=Date.now();
   const lang=S.cur, text=S.interim[lang]; if(!text) return;
   liveBusy=true; const my=++liveSeq;
   const tr=await translate(text, lang);
@@ -273,6 +280,7 @@ async function liveTranslate(){
 /* ---------- rendering ---------- */
 const dir = l => LANGS[l].short+' → '+LANGS[target(l)].short;
 function renderLive(){
+  renderFeed();
   const lang=S.cur, text=S.interim[lang];
   const now=$('liveNow');
   if(text){
@@ -293,17 +301,26 @@ function renderLive(){
   }
 }
 const emptyEl=$('empty');
+/* continuous text: phrases of one speaker are joined into a paragraph, the words being spoken now are appended at its end */
 function renderFeed(){
-  const f=$('feed'); const stick=f.scrollHeight-f.scrollTop-f.clientHeight<120;
+  const f=$('feed'); const stick=f.scrollHeight-f.scrollTop-f.clientHeight<160;
   f.textContent='';
-  if(!S.lines.length){ f.append(emptyEl); $('count').textContent=''; return; }
-  for(const l of S.lines.slice(-300)){
+  const lang=S.cur, itext=S.interim[lang];
+  if(!S.lines.length && !itext){ f.append(emptyEl); $('count').textContent=''; return; }
+  const blocks=[];
+  for(const l of S.lines.slice(-400)){ const b=blocks[blocks.length-1]; if(b && b.lang===l.lang && l.t-b.end<8000){ b.items.push(l); b.end=l.t; } else blocks.push({lang:l.lang, items:[l], end:l.t}); }
+  if(itext){ const b=blocks[blocks.length-1]; if(!(b && b.lang===lang && Date.now()-b.end<8000)) blocks.push({lang, items:[], end:Date.now()}); }
+  blocks.forEach((b,i)=>{
     const r=document.createElement('div'); r.className='row';
-    const c=document.createElement('span'); c.className='chip '+l.lang; c.textContent=dir(l.lang);
-    const tr=document.createElement('div'); tr.className='tr'; tr.textContent=l.tr||'…';
-    const or=document.createElement('div'); or.className='or'; or.textContent=l.orig;
+    const c=document.createElement('span'); c.className='chip '+b.lang; c.textContent=dir(b.lang);
+    const tr=document.createElement('div'); tr.className='tr'; tr.textContent=b.items.map(l=>l.tr||'…').join(' ');
+    const or=document.createElement('div'); or.className='or'; or.textContent=b.items.map(l=>l.orig).join(' ');
+    if(itext && i===blocks.length-1){
+      const s1=document.createElement('span'); s1.className='tail'; s1.textContent=(b.items.length?' ':'')+((S.liveFor===lang && S.liveTr)?S.liveTr:'…'); tr.append(s1);
+      const s2=document.createElement('span'); s2.className='tail'; s2.textContent=(b.items.length?' ':'')+itext; or.append(s2);
+    }
     r.append(c,tr,or); f.append(r);
-  }
+  });
   $('count').textContent=T('phrases')(S.lines.length);
   if(stick) f.scrollTop=f.scrollHeight;
 }
