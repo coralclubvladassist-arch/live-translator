@@ -41,6 +41,13 @@ button{cursor:pointer}
 .seg button{border:0;background:transparent;height:34px;padding:0 14px;border-radius:99px;font-size:13px;font-weight:600;color:var(--ink2);white-space:nowrap}
 .seg button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(20,33,61,.12)}
 
+/* language pickers */
+.langs{display:inline-flex;align-items:center;gap:6px;padding:4px 6px 4px 4px;border-radius:99px;background:#ece6d8}
+.pick{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 4px 0 12px;border-radius:99px;background:var(--card);box-shadow:0 1px 3px rgba(20,33,61,.12);font-size:12px;font-weight:600;color:var(--dim);white-space:nowrap}
+.pick select{border:0;background:transparent;font-size:13px;font-weight:700;color:var(--ink);padding:0 4px;height:30px;cursor:pointer}
+.swap{border:0;background:transparent;width:30px;height:30px;border-radius:50%;font-size:15px;color:var(--ink2)}
+.swap:hover{background:var(--card)}
+
 /* interface language */
 .seg.ui{background:transparent;border:1px solid var(--line)}
 .seg.ui button{padding:0 12px}
@@ -124,10 +131,14 @@ section.live{display:none}
 <header class="top">
   <h1 class="brand">Live <i>Translator</i></h1>
   <span class="sp"></span>
+  <div class="langs">
+    <label class="pick"><span data-t="iSpeak">I speak</span><select id="me"></select></label>
+    <button class="swap" id="swap" data-tt="swapTitle" data-ta="swapTitle">⇄</button>
+    <label class="pick"><span data-t="theySpeak">They speak</span><select id="them"></select></label>
+  </div>
   <div class="seg" id="mode" role="group" data-ta="dirAria">
-    <button data-m="me-ru" aria-pressed="true" data-t="mMeRu">I speak RU · they EN</button>
-    <button data-m="me-en" aria-pressed="false" data-t="mMeEn">I speak EN · they RU</button>
-    <button data-m="auto" aria-pressed="false" data-t="auto">Auto</button>
+    <button data-m="src" aria-pressed="true" data-t="mSrc" data-tt="mSrcTitle">By source</button>
+    <button data-m="auto" aria-pressed="false" data-t="auto" data-tt="autoTitle">Auto</button>
   </div>
   <div class="seg ui" id="ui" role="group" data-ta="uiAria" data-tt="uiAria">
     <button data-u="en" aria-pressed="true">English</button>
@@ -172,23 +183,24 @@ section.live{display:none}
 const $ = id => document.getElementById(id);
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 /* languages: add more here later */
-const LANGS = {en:{short:'EN', loc:'en-US'}, ru:{short:'RU', loc:'ru-RU'}};
-const PAIR = ['en','ru'];
-const target = l => l==='en' ? 'ru' : 'en';
+const LANGS = {en:{short:'EN', loc:'en-US', name:'English'}, ru:{short:'RU', loc:'ru-RU', name:'Русский'}, sk:{short:'SK', loc:'sk-SK', name:'Slovenčina'}};
+const pair = () => [S.me, S.them];
+/* your speech goes into their language, theirs into yours */
+const target = l => l===S.me ? S.them : S.me;
 
 /* ---------- interface language ---------- */
 const I18N = {
 en:{
-  auto:'Auto', mMeRu:'I speak RU · they EN', mMeEn:'I speak EN · they RU', dirAria:'Translation direction', uiAria:'Interface language',
+  auto:'Auto', autoTitle:'Guess the language of every phrase (for calls where both sides switch languages)', mSrc:'By source', mSrcTitle:'Your microphone is your language, the call audio is theirs (most accurate)', iSpeak:'I speak', theySpeak:'They speak', swapTitle:'Swap languages', langNames:{en:'English',ru:'Russian',sk:'Slovak'}, dirAria:'Translation direction', uiAria:'Interface language',
   ready:'Ready', listening:'Listening', stopped:'Stopped', error:'Error', needChrome:'Open in Google Chrome',
   waitCall:'Waiting for the call', idleHint:'Press Start, share your screen with system audio, and talk.',
   waitSpeak:'Waiting for someone to speak…', speaking:'speaking',
   transcript:'Live translation', phrases:n=>n+(n===1?' phrase':' phrases'),
-  how:'<b>How it works</b><ol><li>Join your Zoom, Teams or Meet call as usual</li><li>Click <b>Start</b>, pick <b>Entire screen</b> and switch on <b>Also share system audio</b></li><li>Everyone speaks in turn: English is shown in Russian, Russian in English</li><li>Share this window in the call so both sides can read along</li></ol>',
+  how:'<b>How it works</b><ol><li>Join your Zoom, Teams or Meet call as usual</li><li>Click <b>Start</b>, pick <b>Entire screen</b> and switch on <b>Also share system audio</b></li><li>Pick the languages at the top. Everyone speaks in turn and sees the other side in their own language</li><li>Share this window in the call so both sides can read along</li></ol>',
   start:'Start', stop:'Stop', myVoice:'My voice', micTitle:'Also translate your own voice (from your microphone)',
   smaller:'Smaller text', bigger:'Bigger text', download:'Download', dlTitle:'Download transcript or protocol',
   copyTitle:'Copy transcript', clearTitle:'Clear transcript',
-  mProto:'Meeting protocol', mProtoSub:'Word file: date, duration, key points in EN and RU, full transcript',
+  mProto:'Meeting protocol', mProtoSub:'Word file: date, duration, key points, full transcript',
   mTx:'Transcript', mTxSub:'Text file: every phrase with time, original and translation',
   tCancelled:'Screen sharing was cancelled.', tNoSound:'No sound captured. Choose "Entire screen" and switch on "Also share system audio".',
   tNoMic:'No microphone access: only the other side will be translated.', tVoiceOn:'Your voice will be translated too.', tVoiceOff:'Your voice is no longer translated.',
@@ -200,23 +212,23 @@ en:{
   tOldChrome:'This Chrome cannot read call audio. Update Chrome (Menu → Help → About Google Chrome).',
   tStopping:e=>'Speech recognition keeps stopping'+(e?' ('+e+')':'')+'. Check the internet and try again.',
   failed:'⚠ translation unavailable',
-  pTitle:'Meeting protocol', pDate:'Date', pTime:'Time', pDur:'Duration', pLangs:'Languages', pLangsV:'English, Russian', pPhrases:'Phrases',
+  pTitle:'Meeting protocol', pDate:'Date', pTime:'Time', pDur:'Duration', pLangs:'Languages', pPhrases:'Phrases',
   pMin:'min', range:(a,b)=>a+' to '+b, pKey:'Key points', pTranscript:'Transcript', pCols:['Time','Lang','Original','Translation'],
   pNoSum:'Automatic key points need Chrome’s built-in AI, which is not available on this computer. The full transcript is below.',
   pNote:'Generated by Live Translator. Machine transcription and translation may contain errors.',
   txHead:'Live Translator transcript', fProto:'meeting-protocol', fTx:'transcript'
 },
 ru:{
-  auto:'Авто', mMeRu:'Я RU · собеседник EN', mMeEn:'Я EN · собеседник RU', dirAria:'Направление перевода', uiAria:'Язык интерфейса',
+  auto:'Авто', autoTitle:'Угадывать язык каждой фразы (для созвонов, где обе стороны меняют язык)', mSrc:'По источнику', mSrcTitle:'Ваш микрофон на вашем языке, звук созвона на языке собеседника (точнее всего)', iSpeak:'Я говорю', theySpeak:'Собеседник', swapTitle:'Поменять языки местами', langNames:{en:'английский',ru:'русский',sk:'словацкий'}, dirAria:'Направление перевода', uiAria:'Язык интерфейса',
   ready:'Готов', listening:'Слушаю', stopped:'Остановлено', error:'Ошибка', needChrome:'Откройте в Google Chrome',
   waitCall:'Ожидание звонка', idleHint:'Нажмите «Старт», включите показ экрана со звуком и говорите.',
   waitSpeak:'Ждем, пока кто-то заговорит…', speaking:'говорит',
   transcript:'Синхронный перевод', phrases:n=>{ const a=n%10, b=n%100; return n+' '+(a===1&&b!==11?'фраза':(a>=2&&a<=4&&(b<12||b>14)?'фразы':'фраз')); },
-  how:'<b>Как это работает</b><ol><li>Подключитесь к созвону в Zoom, Teams или Meet как обычно</li><li>Нажмите <b>Старт</b>, выберите <b>Весь экран</b> и включите <b>Также предоставить доступ к системному звуку</b></li><li>Говорите по очереди: английская речь показывается на русском, русская на английском</li><li>Покажите это окно в созвоне, чтобы обе стороны читали перевод</li></ol>',
+  how:'<b>Как это работает</b><ol><li>Подключитесь к созвону в Zoom, Teams или Meet как обычно</li><li>Нажмите <b>Старт</b>, выберите <b>Весь экран</b> и включите <b>Также предоставить доступ к системному звуку</b></li><li>Выберите языки вверху. Говорите по очереди: каждая сторона видит речь другой на своем языке</li><li>Покажите это окно в созвоне, чтобы обе стороны читали перевод</li></ol>',
   start:'Старт', stop:'Стоп', myVoice:'Мой голос', micTitle:'Переводить и ваш голос (с микрофона)',
   smaller:'Шрифт меньше', bigger:'Шрифт больше', download:'Скачать', dlTitle:'Скачать транскрипт или протокол',
   copyTitle:'Копировать транскрипт', clearTitle:'Очистить транскрипт',
-  mProto:'Протокол встречи', mProtoSub:'Файл Word: дата, длительность, ключевые моменты на EN и RU, полный транскрипт',
+  mProto:'Протокол встречи', mProtoSub:'Файл Word: дата, длительность, ключевые моменты, полный транскрипт',
   mTx:'Транскрипт', mTxSub:'Текстовый файл: каждая фраза со временем, оригиналом и переводом',
   tCancelled:'Показ экрана отменен.', tNoSound:'Звук не захвачен. Выберите «Весь экран» и включите «Также предоставить доступ к системному звуку».',
   tNoMic:'Нет доступа к микрофону: переводится только собеседник.', tVoiceOn:'Ваш голос тоже переводится.', tVoiceOff:'Ваш голос больше не переводится.',
@@ -228,20 +240,20 @@ ru:{
   tOldChrome:'Этот Chrome не умеет читать звук созвона. Обновите Chrome (Меню → Справка → О браузере Chrome).',
   tStopping:e=>'Распознавание речи постоянно останавливается'+(e?' ('+e+')':'')+'. Проверьте интернет и попробуйте снова.',
   failed:'⚠ перевод недоступен',
-  pTitle:'Протокол встречи', pDate:'Дата', pTime:'Время', pDur:'Длительность', pLangs:'Языки', pLangsV:'английский, русский', pPhrases:'Фраз',
+  pTitle:'Протокол встречи', pDate:'Дата', pTime:'Время', pDur:'Длительность', pLangs:'Языки', pPhrases:'Фраз',
   pMin:'мин', range:(a,b)=>'с '+a+' до '+b, pKey:'Ключевые моменты', pTranscript:'Транскрипт', pCols:['Время','Язык','Оригинал','Перевод'],
   pNoSum:'Для автоматических ключевых моментов нужен встроенный ИИ Chrome, на этом компьютере он недоступен. Полный транскрипт ниже.',
   pNote:'Создано в Live Translator. Машинное распознавание и перевод могут содержать ошибки.',
   txHead:'Транскрипт Live Translator', fProto:'protokol-vstrechi', fTx:'transkript'
 }};
 
-const S = {mode:'me-ru', running:false, cur:'en', micOn:true, lines:[], interim:{en:'',ru:''}, liveTr:'', liveFor:'', autoBroken:false, btr:{}, ui:'en', statusKey:'ready', statusKind:''};
+const S = {mode:'src', me:'ru', them:'en', running:false, cur:'en', micOn:true, lines:[], interim:{}, liveTr:'', liveFor:'', autoBroken:false, btr:{}, ui:'en', statusKey:'ready', statusKind:''};
 let curFs=18;
 let display=null, micStream=null, ctx=null, dest=null, micGain=null, mixTrack=null, sysTrack=null, micTrack=null, recs=[], meterOn=false;
 
 try{ S.ui = (navigator.language||'').toLowerCase().startsWith('ru') ? 'ru' : 'en'; }catch(e){}
-try{ const s=JSON.parse(localStorage.getItem('lt3')||'{}'); if(['me-ru','me-en','auto'].includes(s.mode)) S.mode=s.mode; if(s.mic===false) S.micOn=false; if(s.fs) setFs(s.fs,true); if(I18N[s.ui]) S.ui=s.ui; }catch(e){}
-function save(){ try{ localStorage.setItem('lt3', JSON.stringify({mode:S.mode, mic:S.micOn, fs:curFs, ui:S.ui})); }catch(e){} }
+try{ const s=JSON.parse(localStorage.getItem('lt3')||'{}'); if(s.mode==='me-en'){ S.me='en'; S.them='ru'; } if(['src','auto'].includes(s.mode)) S.mode=s.mode; if(LANGS[s.me]&&LANGS[s.them]&&s.me!==s.them){ S.me=s.me; S.them=s.them; } if(s.mic===false) S.micOn=false; if(s.fs) setFs(s.fs,true); if(I18N[s.ui]) S.ui=s.ui; }catch(e){}
+function save(){ try{ localStorage.setItem('lt3', JSON.stringify({mode:S.mode, me:S.me, them:S.them, mic:S.micOn, fs:curFs, ui:S.ui})); }catch(e){} }
 const T = k => I18N[S.ui][k];
 
 /* ---------- UI helpers ---------- */
@@ -268,12 +280,11 @@ if(!SR){ S.statusKey='needChrome'; S.statusKind='err'; }
 const translators = {};
 async function prepTranslators(){
   if(!('Translator' in self)) return;
-  for(const a of PAIR){ const b=target(a), k=a+b; if(translators[k]) continue;
+  for(const a of pair()){ const b=target(a), k=a+b; if(translators[k]) continue;
     try{ if(await Translator.availability({sourceLanguage:a,targetLanguage:b})!=='unavailable') translators[k]=Translator.create({sourceLanguage:a,targetLanguage:b}).catch(()=>null); }catch(e){} }
 }
 /* Google Translate first (better quality), Chrome's on-device translator only as a fallback */
-async function translate(text, from){
-  const to=target(from);
+async function translate(text, from, to=target(from)){
   try{
     const r=await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl='+from+'&tl='+to+'&q='+encodeURIComponent(text));
     if(r.ok){ const j=await r.json(); const out=j[0].map(x=>x[0]).join(''); if(out) return out; }
@@ -286,14 +297,14 @@ async function translate(text, from){
 function groupBlocks(lines){
   const blocks=[];
   for(const l of lines){ const b=blocks[blocks.length-1];
-    if(b && b.lang===l.lang && l.t-b.end<8000 && b.len+l.orig.length<700){ b.items.push(l); b.end=l.t; b.len+=l.orig.length+1; }
-    else blocks.push({key:l.t, lang:l.lang, items:[l], end:l.t, len:l.orig.length}); }
+    if(b && b.lang===l.lang && b.to===l.to && l.t-b.end<8000 && b.len+l.orig.length<700){ b.items.push(l); b.end=l.t; b.len+=l.orig.length+1; }
+    else blocks.push({key:l.t, lang:l.lang, to:l.to, items:[l], end:l.t, len:l.orig.length}); }
   return blocks;
 }
 /* re-translate the whole paragraph at once, so every sentence is translated in context */
 async function refineBlock(){
   const bl=groupBlocks(S.lines); const b=bl[bl.length-1]; if(!b || b.items.length<2) return;
-  const n=b.items.length, tr=await translate(b.items.map(o=>o.orig).join(' '), b.lang);
+  const n=b.items.length, tr=await translate(b.items.map(o=>o.orig).join(' '), b.lang, b.to);
   if(tr===T('failed')) return;
   const cur=S.btr[b.key]; if(!cur || cur.n<=n){ S.btr[b.key]={n,tr}; render(); }
 }
@@ -313,7 +324,7 @@ async function liveTranslate(){
 }
 
 /* ---------- rendering ---------- */
-const dir = l => LANGS[l].short+' → '+LANGS[target(l)].short;
+const dir = (l,to) => LANGS[l].short+' → '+LANGS[to||target(l)].short;
 function renderLive(){
   renderFeed();
   const lang=S.cur, text=S.interim[lang];
@@ -347,7 +358,7 @@ function renderFeed(){
   blocks.forEach((b,i)=>{
     const r=document.createElement('div'); r.className='row';
     const m=document.createElement('div'); m.className='meta';
-    const c=document.createElement('span'); c.className='chip '+b.lang; c.textContent=dir(b.lang); m.append(c);
+    const c=document.createElement('span'); c.className='chip '+b.lang; c.textContent=dir(b.lang,b.to); m.append(c);
     const cols=document.createElement('div'); cols.className='cols';
     const tr=document.createElement('div'); tr.className='tr'; const bt=b.key&&S.btr[b.key]; tr.textContent=(bt ? [bt.tr, ...b.items.slice(bt.n).map(l=>l.tr||'…')] : b.items.map(l=>l.tr||'…')).join(' ');
     const or=document.createElement('div'); or.className='or'; or.textContent=b.items.map(l=>l.orig).join(' ');
@@ -365,10 +376,10 @@ function renderFeed(){
 function render(){ renderLive(); renderFeed(); }
 
 async function addLine(lang, text){
-  const l={lang, orig:text, tr:(S.liveFor===lang && S.liveTr) || '', t:Date.now()};
+  const l={lang, to:target(lang), orig:text, tr:(S.liveFor===lang && S.liveTr) || '', t:Date.now()};
   liveSeq++; S.liveTr=''; S.interim[lang]='';
   S.lines.push(l); render();
-  l.tr=await translate(text, lang); render();
+  l.tr=await translate(text, lang, l.to); render();
   refineBlock();
 }
 
@@ -394,7 +405,7 @@ function resolve(){
   }
   if(!win) return;
   S.cur=win; lastWin={lang:win, at:Date.now(), conf:by[win].conf/by[win].n};
-  for(const l of PAIR) if(l!==win) S.interim[l]='';
+  for(const l of pair()) if(l!==win) S.interim[l]='';
   addLine(win, by[win].text.join(' '));
 }
 
@@ -439,13 +450,12 @@ function recDied(R, err){
   fail(err && /track|argument|parameter/i.test(String(err)) ? T('tOldChrome') : T('tStopping')(R.err));
 }
 function startRecs(){
-  recs.forEach(r=>r.stop()); recs=[]; S.autoBroken=false; S.interim={en:'',ru:''};
-  if(S.mode==='auto'){ for(const l of PAIR) recs.push(makeRec(l, mixTrack.clone())); return; }
+  recs.forEach(r=>r.stop()); recs=[]; S.autoBroken=false; S.interim={};
+  if(S.mode==='auto'){ for(const l of pair()) recs.push(makeRec(l, mixTrack.clone())); return; }
   /* language by source: the call audio is the other side, the microphone is you */
-  const me = S.mode==='me-en' ? 'en' : 'ru';
-  S.cur = target(me);
-  recs.push(makeRec(target(me), sysTrack.clone()));
-  recs.push(makeRec(me, micTrack.clone()));
+  S.cur = S.them;
+  recs.push(makeRec(S.them, sysTrack.clone()));
+  recs.push(makeRec(S.me, micTrack.clone()));
 }
 
 /* ---------- audio: call audio from the computer + optionally your microphone ---------- */
@@ -487,7 +497,7 @@ function stop(){
   recs.forEach(r=>r.stop()); recs=[];
   [display,micStream].forEach(s=>s&&s.getTracks().forEach(t=>t.stop())); display=null; micStream=null;
   try{ ctx&&ctx.close(); }catch(e){} ctx=null; mixTrack=null;
-  S.interim={en:'',ru:''};
+  S.interim={};
   $('go').classList.remove('on'); $('goTx').textContent=T('start'); $('orb').style.setProperty('--lv',1);
   setStatus('stopped'); render();
 }
@@ -501,13 +511,27 @@ function meter(an){
 /* ---------- controls ---------- */
 $('go').onclick=()=> S.running ? stop() : start();
 $('mode').onclick=e=>{ const b=e.target.closest('button'); if(!b||b.dataset.m===S.mode) return; S.mode=b.dataset.m; paintMode(); save(); if(S.running) startRecs(); };
+function fillPickers(){
+  for(const id of ['me','them']){ const sel=$(id); sel.textContent='';
+    for(const k of Object.keys(LANGS)){ const o=document.createElement('option'); o.value=k; o.textContent=LANGS[k].name; sel.append(o); }
+    sel.value=S[id]; }
+}
+function setLangs(me, them){
+  if(me===them) them = Object.keys(LANGS).find(k=>k!==me);
+  S.me=me; S.them=them; $('me').value=me; $('them').value=them; save(); prepTranslators();
+  if(S.running) startRecs(); render();
+}
+fillPickers();
+$('me').onchange=e=>{ const v=e.target.value; setLangs(v, v===S.them ? S.me : S.them); };
+$('them').onchange=e=>{ const v=e.target.value; setLangs(v===S.me ? S.them : S.me, v); };
+$('swap').onclick=()=>setLangs(S.them, S.me);
 $('ui').onclick=e=>{ const b=e.target.closest('button'); if(!b||b.dataset.u===S.ui) return; S.ui=b.dataset.u; save(); applyUI(); };
 $('mic').onclick=async()=>{ S.micOn=!S.micOn; paintMic(); save(); if(micGain) micGain.gain.value=S.micOn?1:0; if(S.micOn && S.running) await attachMic(); toast(T(S.micOn?'tVoiceOn':'tVoiceOff')); };
 $('smaller').onclick=()=>setFs(curFs-2);
 $('bigger').onclick=()=>setFs(curFs+2);
 $('copy').onclick=async()=>{
   if(!S.lines.length) return toast(T('tNothingCopy'));
-  const tx=S.lines.map(l=>'['+LANGS[l.lang].short+'] '+l.orig+'\n['+LANGS[target(l.lang)].short+'] '+l.tr).join('\n\n');
+  const tx=S.lines.map(l=>'['+LANGS[l.lang].short+'] '+l.orig+'\n['+LANGS[l.to].short+'] '+l.tr).join('\n\n');
   try{ await navigator.clipboard.writeText(tx); toast(T('tCopied')); }catch(e){ toast(T('tCopyFail')); }
 };
 $('clear').onclick=()=>{ S.lines=[]; S.btr={}; S.sessionStart=S.running?Date.now():0; render(); };
@@ -525,14 +549,14 @@ function saveFile(name, body, type){
 function transcriptText(){
   const {a,b,min}=span();
   const head=T('txHead')+'\n'+day(a)+', '+T('range')(hm(a).slice(0,5),hm(b).slice(0,5))+' ('+min+' '+T('pMin')+')\n\n';
-  return head+S.lines.map(l=>'['+hm(l.t)+'] '+LANGS[l.lang].short+': '+l.orig+'\n           '+LANGS[target(l.lang)].short+': '+l.tr).join('\n\n')+'\n';
+  return head+S.lines.map(l=>'['+hm(l.t)+'] '+LANGS[l.lang].short+': '+l.orig+'\n           '+LANGS[l.to].short+': '+l.tr).join('\n\n')+'\n';
 }
 async function keyPoints(){
-  const en=S.lines.map(l=>l.lang==='en'?l.orig:l.tr).filter(Boolean).join('\n').slice(-14000);
+  const en=S.lines.map(l=>l.lang==='en'?l.orig:(l.to==='en'?l.tr:'')).filter(Boolean).join('\n').slice(-14000);
   if(!en || !('Summarizer' in self)) return null;
   try{
     if(await Summarizer.availability()==='unavailable') return null;
-    const sm=await Summarizer.create({type:'key-points', format:'plain-text', length:'long', sharedContext:'Transcript of a business video call between English and Russian speakers.'});
+    const sm=await Summarizer.create({type:'key-points', format:'plain-text', length:'long', sharedContext:'Transcript of a business video call.'});
     const out=await sm.summarize(en); sm.destroy && sm.destroy();
     if(!out || /not available|unavailable/i.test(out.slice(0,120))) return null;
     return out.split(/\n+/).map(s=>s.replace(/^[\s*\-•\d.)]+/,'').trim()).filter(Boolean);
@@ -541,14 +565,14 @@ async function keyPoints(){
 async function protocolDoc(){
   const {a,b,min}=span();
   const pts=await keyPoints();
-  let ptsRu=null; if(pts){ ptsRu=[]; for(const p of pts) ptsRu.push(await translate(p,'en')); }
+  const second=[S.ui,S.me,S.them].find(x=>x!=='en'&&LANGS[x]);
+  let pts2=null; if(pts&&second){ pts2=[]; for(const p of pts) pts2.push(await translate(p,'en',second)); }
   const cols=T('pCols');
   const rows=S.lines.map(l=>'<tr><td>'+hm(l.t)+'</td><td>'+LANGS[l.lang].short+'</td><td>'+esc(l.orig)+'</td><td>'+esc(l.tr)+'</td></tr>').join('');
   const list=arr=>'<ul>'+arr.map(p=>'<li>'+esc(p)+'</li>').join('')+'</ul>';
-  const first = S.ui==='ru' ? [ptsRu,pts] : [pts,ptsRu];
-  const summary = pts ? '<h2>'+esc(T('pKey'))+'</h2>'+list(first[0])+'<h2>'+esc(S.ui==='ru'?I18N.en.pKey:I18N.ru.pKey)+'</h2>'+list(first[1])
+  const summary = pts ? '<h2>'+esc(T('pKey'))+' (EN)</h2>'+list(pts)+(pts2?'<h2>'+esc(T('pKey'))+' ('+LANGS[second].short+')</h2>'+list(pts2):'')
     : '<p class="note">'+esc(T('pNoSum'))+'</p>';
-  const meta=[[T('pDate'),day(a)],[T('pTime'),T('range')(hm(a).slice(0,5),hm(b).slice(0,5))],[T('pDur'),min+' '+T('pMin')],[T('pLangs'),T('pLangsV')],[T('pPhrases'),String(S.lines.length)]]
+  const meta=[[T('pDate'),day(a)],[T('pTime'),T('range')(hm(a).slice(0,5),hm(b).slice(0,5))],[T('pDur'),min+' '+T('pMin')],[T('pLangs'),[...new Set(S.lines.flatMap(l=>[l.lang,l.to]).concat(pair()))].map(x=>T('langNames')[x]).join(', ')],[T('pPhrases'),String(S.lines.length)]]
     .map(([k,v])=>'<tr><td><b>'+esc(k)+'</b></td><td>'+esc(v)+'</td></tr>').join('');
   return '<html><head><meta charset="utf-8"><title>'+esc(T('pTitle'))+'</title><style>body{font-family:Calibri,Arial,sans-serif;color:#14213d;font-size:11pt}h1{font-family:Georgia,serif;font-weight:normal;font-size:22pt;margin:0 0 4pt}h2{font-size:13pt;margin:16pt 0 6pt;color:#14213d}.meta td{padding:2pt 12pt 2pt 0}.note{color:#6b7280}table.t{border-collapse:collapse;width:100%}table.t th,table.t td{border:1px solid #d9d2c1;padding:4pt 6pt;vertical-align:top;text-align:left}table.t th{background:#f3eee2}</style></head><body>'
     +'<h1>'+esc(T('pTitle'))+'</h1><table class="meta">'+meta+'</table>'
