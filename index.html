@@ -103,6 +103,10 @@ main{flex:1;display:flex;flex-direction:column;gap:14px;padding:8px max(4vw,18px
 .menu button:hover{background:#f3eee2}
 .menu small{display:block;font-weight:500;color:var(--dim);font-size:12px;margin-top:2px}
 @media(max-width:640px){.dock{flex-wrap:nowrap;gap:4px;padding:6px}.go{padding:0 18px}#smaller,#bigger{display:none}.tool{padding:0 12px}.live{padding:22px 20px 20px 92px}.orb{left:18px;width:54px;height:54px;margin-top:-27px}.tool .lbl{display:none}.top{padding-top:14px}}
+/* during the call: translation only; the original stays in the downloads */
+.cols{grid-template-columns:minmax(0,1fr)!important;gap:0}
+.feed .or{display:none}
+.row .tr{max-width:920px}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -169,7 +173,7 @@ en:{
   ready:'Ready', listening:'Listening', stopped:'Stopped', error:'Error', needChrome:'Open in Google Chrome',
   waitCall:'Waiting for the call', idleHint:'Press Start, share your screen with system audio, and talk.',
   waitSpeak:'Waiting for someone to speak…', speaking:'speaking',
-  transcript:'Transcript', phrases:n=>n+(n===1?' phrase':' phrases'),
+  transcript:'Live translation', phrases:n=>n+(n===1?' phrase':' phrases'),
   how:'<b>How it works</b><ol><li>Join your Zoom, Teams or Meet call as usual</li><li>Click <b>Start</b>, pick <b>Entire screen</b> and switch on <b>Also share system audio</b></li><li>Everyone speaks in turn: English is shown in Russian, Russian in English</li><li>Share this window in the call so both sides can read along</li></ol>',
   start:'Start', stop:'Stop', myVoice:'My voice', micTitle:'Also translate your own voice (from your microphone)',
   smaller:'Smaller text', bigger:'Bigger text', download:'Download', dlTitle:'Download transcript or protocol',
@@ -197,7 +201,7 @@ ru:{
   ready:'Готов', listening:'Слушаю', stopped:'Остановлено', error:'Ошибка', needChrome:'Откройте в Google Chrome',
   waitCall:'Ожидание звонка', idleHint:'Нажмите «Старт», включите показ экрана со звуком и говорите.',
   waitSpeak:'Ждем, пока кто-то заговорит…', speaking:'говорит',
-  transcript:'Транскрипт', phrases:n=>{ const a=n%10, b=n%100; return n+' '+(a===1&&b!==11?'фраза':(a>=2&&a<=4&&(b<12||b>14)?'фразы':'фраз')); },
+  transcript:'Синхронный перевод', phrases:n=>{ const a=n%10, b=n%100; return n+' '+(a===1&&b!==11?'фраза':(a>=2&&a<=4&&(b<12||b>14)?'фразы':'фраз')); },
   how:'<b>Как это работает</b><ol><li>Подключитесь к созвону в Zoom, Teams или Meet как обычно</li><li>Нажмите <b>Старт</b>, выберите <b>Весь экран</b> и включите <b>Также предоставить доступ к системному звуку</b></li><li>Говорите по очереди: английская речь показывается на русском, русская на английском</li><li>Покажите это окно в созвоне, чтобы обе стороны читали перевод</li></ol>',
   start:'Старт', stop:'Стоп', myVoice:'Мой голос', micTitle:'Переводить и ваш голос (с микрофона)',
   smaller:'Шрифт меньше', bigger:'Шрифт больше', download:'Скачать', dlTitle:'Скачать транскрипт или протокол',
