@@ -16,7 +16,7 @@
 :root{
   --bg:#f6f3ec;--card:#fffdf8;--ink:#14213d;--ink2:#4a5572;--dim:#8a8f9e;--line:#e7e1d3;
   --champ:#c4a96b;--champ2:#e9dcb8;--blue:#5b7bb4;--blue2:#dbe4f3;--warn:#b5482f;
-  --fs:20px;--r:22px;--sh:0 1px 0 rgba(20,33,61,.04),0 12px 32px -14px rgba(20,33,61,.18);
+  --fs:18px;--r:22px;--sh:0 1px 0 rgba(20,33,61,.04),0 12px 32px -14px rgba(20,33,61,.18);
 }
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
@@ -69,7 +69,7 @@ main{flex:1;display:flex;flex-direction:column;gap:14px;padding:8px max(4vw,18px
 .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:24px}
 @media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr);gap:4px}}
 .tail{opacity:.55}
-.live{display:none}
+section.live{display:none}
 .feedhead .ttl{display:flex;align-items:center;gap:12px}
 .mini{width:22px;height:22px;border-radius:50%;flex:none;background:radial-gradient(circle at 35% 30%,#fff7e2 0,var(--champ2) 30%,var(--champ) 70%,#a88a4a 100%);box-shadow:0 4px 12px -4px rgba(196,169,107,.8);transform:scale(var(--lv,1));transition:transform .08s linear}
 .row:last-child{border-bottom:0}
@@ -106,7 +106,17 @@ main{flex:1;display:flex;flex-direction:column;gap:14px;padding:8px max(4vw,18px
 /* during the call: translation only; the original stays in the downloads */
 .cols{grid-template-columns:minmax(0,1fr)!important;gap:0}
 .feed .or{display:none}
-.row .tr{max-width:920px}
+/* chat-style bubbles: one per speaker turn, continuous text */
+.feed{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding-top:16px}
+.feed .empty{align-self:stretch}
+.row{background:#f1ede4;border:0!important;border-radius:16px;padding:10px 16px;max-width:min(880px,94%)}
+.row .meta{display:none}
+.row.cur{background:#f8f5ee;box-shadow:inset 0 0 0 1px var(--line)}
+.row.cur .tr{color:var(--ink2)}
+.dots{display:inline-flex;gap:4px;margin-left:8px;vertical-align:middle}
+.dots i{width:5px;height:5px;border-radius:50%;background:var(--dim);animation:blink 1.2s infinite}
+.dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}
+@keyframes blink{0%,80%,100%{opacity:.25}40%{opacity:1}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -115,9 +125,9 @@ main{flex:1;display:flex;flex-direction:column;gap:14px;padding:8px max(4vw,18px
   <h1 class="brand">Live <i>Translator</i></h1>
   <span class="sp"></span>
   <div class="seg" id="mode" role="group" data-ta="dirAria">
-    <button data-m="auto" aria-pressed="true" data-t="auto">Auto EN ⇄ RU</button>
-    <button data-m="en" aria-pressed="false">EN → RU</button>
-    <button data-m="ru" aria-pressed="false">RU → EN</button>
+    <button data-m="me-ru" aria-pressed="true" data-t="mMeRu">I speak RU · they EN</button>
+    <button data-m="me-en" aria-pressed="false" data-t="mMeEn">I speak EN · they RU</button>
+    <button data-m="auto" aria-pressed="false" data-t="auto">Auto</button>
   </div>
   <div class="seg ui" id="ui" role="group" data-ta="uiAria" data-tt="uiAria">
     <button data-u="en" aria-pressed="true">English</button>
@@ -169,7 +179,7 @@ const target = l => l==='en' ? 'ru' : 'en';
 /* ---------- interface language ---------- */
 const I18N = {
 en:{
-  auto:'Auto EN ⇄ RU', dirAria:'Translation direction', uiAria:'Interface language',
+  auto:'Auto', mMeRu:'I speak RU · they EN', mMeEn:'I speak EN · they RU', dirAria:'Translation direction', uiAria:'Interface language',
   ready:'Ready', listening:'Listening', stopped:'Stopped', error:'Error', needChrome:'Open in Google Chrome',
   waitCall:'Waiting for the call', idleHint:'Press Start, share your screen with system audio, and talk.',
   waitSpeak:'Waiting for someone to speak…', speaking:'speaking',
@@ -184,7 +194,7 @@ en:{
   tNoMic:'No microphone access: only the other side will be translated.', tVoiceOn:'Your voice will be translated too.', tVoiceOff:'Your voice is no longer translated.',
   tNothingCopy:'Nothing to copy yet.', tCopied:'Transcript copied.', tCopyFail:'Could not copy.', tNothingDl:'Nothing to download yet.',
   tPreparing:'Preparing the protocol…', tProtoDone:'Protocol downloaded.',
-  tAutoNA:'Auto-detect is not supported by this Chrome. Pick EN → RU or RU → EN at the top.',
+  tAutoNA:'Auto-detect is not supported by this Chrome. Choose who speaks which language at the top.',
   tNeedChrome:'Open this page in Google Chrome on a computer.', tNoDisplay:'This device cannot share system audio. Use Chrome on a computer.',
   tBlocked:e=>'Chrome blocked speech recognition ('+e+'). Update Chrome and try again.',
   tOldChrome:'This Chrome cannot read call audio. Update Chrome (Menu → Help → About Google Chrome).',
@@ -197,7 +207,7 @@ en:{
   txHead:'Live Translator transcript', fProto:'meeting-protocol', fTx:'transcript'
 },
 ru:{
-  auto:'Авто EN ⇄ RU', dirAria:'Направление перевода', uiAria:'Язык интерфейса',
+  auto:'Авто', mMeRu:'Я RU · собеседник EN', mMeEn:'Я EN · собеседник RU', dirAria:'Направление перевода', uiAria:'Язык интерфейса',
   ready:'Готов', listening:'Слушаю', stopped:'Остановлено', error:'Ошибка', needChrome:'Откройте в Google Chrome',
   waitCall:'Ожидание звонка', idleHint:'Нажмите «Старт», включите показ экрана со звуком и говорите.',
   waitSpeak:'Ждем, пока кто-то заговорит…', speaking:'говорит',
@@ -212,7 +222,7 @@ ru:{
   tNoMic:'Нет доступа к микрофону: переводится только собеседник.', tVoiceOn:'Ваш голос тоже переводится.', tVoiceOff:'Ваш голос больше не переводится.',
   tNothingCopy:'Пока нечего копировать.', tCopied:'Транскрипт скопирован.', tCopyFail:'Не удалось скопировать.', tNothingDl:'Пока нечего скачивать.',
   tPreparing:'Готовлю протокол…', tProtoDone:'Протокол скачан.',
-  tAutoNA:'Этот Chrome не поддерживает автоопределение. Выберите EN → RU или RU → EN вверху.',
+  tAutoNA:'Этот Chrome не поддерживает автоопределение. Выберите вверху, кто на каком языке говорит.',
   tNeedChrome:'Откройте эту страницу в Google Chrome на компьютере.', tNoDisplay:'Это устройство не умеет передавать системный звук. Используйте Chrome на компьютере.',
   tBlocked:e=>'Chrome заблокировал распознавание речи ('+e+'). Обновите Chrome и попробуйте снова.',
   tOldChrome:'Этот Chrome не умеет читать звук созвона. Обновите Chrome (Меню → Справка → О браузере Chrome).',
@@ -225,12 +235,12 @@ ru:{
   txHead:'Транскрипт Live Translator', fProto:'protokol-vstrechi', fTx:'transkript'
 }};
 
-const S = {mode:'auto', running:false, cur:'en', micOn:true, lines:[], interim:{en:'',ru:''}, liveTr:'', liveFor:'', autoBroken:false, btr:{}, ui:'en', statusKey:'ready', statusKind:''};
-let curFs=20;
-let display=null, micStream=null, ctx=null, dest=null, micGain=null, mixTrack=null, recs=[], meterOn=false;
+const S = {mode:'me-ru', running:false, cur:'en', micOn:true, lines:[], interim:{en:'',ru:''}, liveTr:'', liveFor:'', autoBroken:false, btr:{}, ui:'en', statusKey:'ready', statusKind:''};
+let curFs=18;
+let display=null, micStream=null, ctx=null, dest=null, micGain=null, mixTrack=null, sysTrack=null, micTrack=null, recs=[], meterOn=false;
 
 try{ S.ui = (navigator.language||'').toLowerCase().startsWith('ru') ? 'ru' : 'en'; }catch(e){}
-try{ const s=JSON.parse(localStorage.getItem('lt3')||'{}'); if(s.mode) S.mode=s.mode; if(s.mic===false) S.micOn=false; if(s.fs) setFs(s.fs,true); if(I18N[s.ui]) S.ui=s.ui; }catch(e){}
+try{ const s=JSON.parse(localStorage.getItem('lt3')||'{}'); if(['me-ru','me-en','auto'].includes(s.mode)) S.mode=s.mode; if(s.mic===false) S.micOn=false; if(s.fs) setFs(s.fs,true); if(I18N[s.ui]) S.ui=s.ui; }catch(e){}
 function save(){ try{ localStorage.setItem('lt3', JSON.stringify({mode:S.mode, mic:S.micOn, fs:curFs, ui:S.ui})); }catch(e){} }
 const T = k => I18N[S.ui][k];
 
@@ -342,7 +352,8 @@ function renderFeed(){
     const tr=document.createElement('div'); tr.className='tr'; const bt=b.key&&S.btr[b.key]; tr.textContent=(bt ? [bt.tr, ...b.items.slice(bt.n).map(l=>l.tr||'…')] : b.items.map(l=>l.tr||'…')).join(' ');
     const or=document.createElement('div'); or.className='or'; or.textContent=b.items.map(l=>l.orig).join(' ');
     if(itext && i===blocks.length-1){
-      const s1=document.createElement('span'); s1.className='tail'; s1.textContent=(b.items.length?' ':'')+((S.liveFor===lang && S.liveTr)?S.liveTr:'…'); tr.append(s1);
+      r.classList.add('cur');
+      const s1=document.createElement('span'); s1.className='tail'; s1.textContent=(b.items.length?' ':'')+((S.liveFor===lang && S.liveTr)?S.liveTr:'…'); tr.append(s1); const d=document.createElement('span'); d.className='dots'; d.innerHTML='<i></i><i></i><i></i>'; tr.append(d);
       const s2=document.createElement('span'); s2.className='tail'; s2.textContent=(b.items.length?' ':'')+itext; or.append(s2);
     }
     cols.append(or,tr); r.append(m,cols); frag.append(r);
@@ -403,6 +414,7 @@ function makeRec(lang, track){
       }
       S.interim[lang]=interim.trim(); R.fast=0; R.err='';
       if(S.mode==='auto' && !S.autoBroken && lang!==S.cur && S.interim[lang] && !S.interim[S.cur]) { /* other engine hears nothing: switch */ S.cur=lang; }
+      else if(S.mode!=='auto' && lang!==S.cur && S.interim[lang] && !S.interim[S.cur]) S.cur=lang;
       if(lang===S.cur){ renderLive(); if(S.interim[lang]) liveTranslate(); }
     };
     rec.onerror=e=>{ R.err=e.error; if(e.error==='not-allowed'||e.error==='service-not-allowed'){ R.alive=false; fail(T('tBlocked')(e.error)); } };
@@ -423,14 +435,17 @@ function makeRec(lang, track){
 function recDied(R, err){
   if(!S.running) return;
   const alive=recs.filter(r=>r.alive);
-  if(S.mode==='auto' && alive.length){ S.autoBroken=true; S.cur=alive[0].lang; toast(T('tAutoNA')); return; }
+  if(alive.length){ if(S.mode==='auto'){ S.autoBroken=true; S.cur=alive[0].lang; toast(T('tAutoNA')); } return; }
   fail(err && /track|argument|parameter/i.test(String(err)) ? T('tOldChrome') : T('tStopping')(R.err));
 }
 function startRecs(){
   recs.forEach(r=>r.stop()); recs=[]; S.autoBroken=false; S.interim={en:'',ru:''};
-  const langs = S.mode==='auto' ? PAIR : [S.mode];
-  if(S.mode!=='auto') S.cur=S.mode;
-  for(const l of langs) recs.push(makeRec(l, mixTrack.clone()));
+  if(S.mode==='auto'){ for(const l of PAIR) recs.push(makeRec(l, mixTrack.clone())); return; }
+  /* language by source: the call audio is the other side, the microphone is you */
+  const me = S.mode==='me-en' ? 'en' : 'ru';
+  S.cur = target(me);
+  recs.push(makeRec(target(me), sysTrack.clone()));
+  recs.push(makeRec(me, micTrack.clone()));
 }
 
 /* ---------- audio: call audio from the computer + optionally your microphone ---------- */
@@ -446,12 +461,13 @@ async function start(){
   if(!sys){ display.getTracks().forEach(t=>t.stop()); display=null; ctx.close(); ctx=null; return toast(T('tNoSound')); }
   display.getTracks().forEach(t=>t.addEventListener('ended', stop));
   if(ctx.state!=='running'){ try{ await ctx.resume(); }catch(e){} }
-  dest=ctx.createMediaStreamDestination();
+  /* separate tracks: call audio (the other side) and your microphone (you), plus a mix for auto mode */
+  dest=ctx.createMediaStreamDestination(); const dSys=ctx.createMediaStreamDestination(), dMic=ctx.createMediaStreamDestination();
   const an=ctx.createAnalyser(); an.fftSize=512; an.connect(dest);
-  ctx.createMediaStreamSource(new MediaStream([sys])).connect(an);
-  micGain=ctx.createGain(); micGain.gain.value=S.micOn?1:0; micGain.connect(an);
+  const sSrc=ctx.createMediaStreamSource(new MediaStream([sys])); sSrc.connect(an); sSrc.connect(dSys);
+  micGain=ctx.createGain(); micGain.gain.value=S.micOn?1:0; micGain.connect(an); micGain.connect(dMic);
   if(S.micOn) await attachMic();
-  mixTrack=dest.stream.getAudioTracks()[0];
+  mixTrack=dest.stream.getAudioTracks()[0]; sysTrack=dSys.stream.getAudioTracks()[0]; micTrack=dMic.stream.getAudioTracks()[0];
   if(!S.sessionStart) S.sessionStart=Date.now();
   S.running=true; document.body.classList.add('running');
   $('go').classList.add('on'); $('goTx').textContent=T('stop');
