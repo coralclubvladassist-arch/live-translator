@@ -3,241 +3,429 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Live Translator EN ⇄ RU</title>
+<title>Live Translator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0b1433;--panel:#121d45;--line:#24306a;--ink:#eef1ff;--dim:#9aa5d6;--sys:#f7e463;--mic:#4fc1c6;--hot:#e8452c;--fs:26px}
-*{box-sizing:border-box}
+/* VOICE: executive, calm, quietly playful (Executive Soft x fintech app)
+   IDEA: a private interpreter's booth: one listening orb, one running transcript
+   PICTURE: the live caption card with a breathing champagne orb that follows the call's audio
+   COLOUR/TYPE: ivory ground, deep navy ink, champagne accent, soft blue for Russian; Instrument Serif + Manrope
+   LAYOUT: slim header, large live card, transcript feed, floating pill dock */
+:root{
+  --bg:#f6f3ec;--card:#fffdf8;--ink:#14213d;--ink2:#4a5572;--dim:#8a8f9e;--line:#e7e1d3;
+  --champ:#c4a96b;--champ2:#e9dcb8;--blue:#5b7bb4;--blue2:#dbe4f3;--warn:#b5482f;
+  --fs:28px;--r:22px;--sh:0 1px 0 rgba(20,33,61,.04),0 12px 32px -14px rgba(20,33,61,.18);
+}
+*{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column}
-button,select{font:inherit;min-height:42px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 14px;cursor:pointer}
-button:focus-visible,select:focus-visible{outline:3px solid var(--mic);outline-offset:2px}
-.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
-.src{display:flex;gap:8px;align-items:center;padding:6px 8px 6px 6px;border-radius:14px;background:#0e1838;border:1px solid var(--line)}
-.go{font-weight:600;border:0;color:#06102b}
-#sysBtn{background:var(--sys)}#micBtn{background:var(--mic)}
-.go.on{background:var(--hot)!important;color:#fff}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;display:flex;flex-direction:column;-webkit-font-smoothing:antialiased}
+button,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+
+/* header */
+.top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:20px max(4vw,18px) 8px}
+.brand{font:400 30px/1 "Instrument Serif",Georgia,serif;letter-spacing:-.01em;margin:0}
+.brand i{color:var(--champ)}
 .sp{flex:1}
-.meter{width:46px;height:8px;border-radius:4px;background:#0b1433;border:1px solid var(--line);overflow:hidden}.meter i{display:block;height:100%;width:0;background:var(--sys);transition:width .1s}
-.stage{flex:1;overflow-y:auto;padding:18px 18px 8px;display:flex;flex-direction:column;gap:14px}
-.ln{display:grid;gap:2px;border-left:4px solid var(--sys);padding-left:12px}
-.ln.mic{border-color:var(--mic)}
-.tr{font-size:var(--fs);line-height:1.3;font-weight:500}
-.or{font-size:14px;color:var(--dim)}
-.ln.live .tr{opacity:.85}
-.empty{margin:auto;max-width:560px;color:var(--dim);text-align:center}
-.status{padding:8px 16px 12px;font-size:13px;color:var(--dim);min-height:1.4em;border-top:1px solid var(--line)}
-.status.err{color:#ff9b8a}
+.status{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 14px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:13px;font-weight:600;color:var(--ink2);white-space:nowrap}
+.status .dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
+.status.on .dot{background:#3aa676;box-shadow:0 0 0 0 rgba(58,166,118,.5);animation:ping 1.6s infinite}
+.status.err{color:var(--warn)}.status.err .dot{background:var(--warn)}
+@keyframes ping{70%{box-shadow:0 0 0 7px rgba(58,166,118,0)}100%{box-shadow:0 0 0 0 rgba(58,166,118,0)}}
+
+/* mode switch */
+.seg{display:inline-flex;padding:4px;border-radius:99px;background:#ece6d8;gap:2px}
+.seg button{border:0;background:transparent;height:34px;padding:0 14px;border-radius:99px;font-size:13px;font-weight:600;color:var(--ink2);white-space:nowrap}
+.seg button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(20,33,61,.12)}
+
+/* main */
+main{flex:1;display:flex;flex-direction:column;gap:14px;padding:8px max(4vw,18px) 120px;overflow:hidden;max-width:1100px;width:100%;margin:0 auto}
+.live{position:relative;background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);padding:26px 28px 24px 112px;min-height:170px;display:flex;flex-direction:column;justify-content:center;gap:8px;overflow:hidden}
+.orb{position:absolute;left:28px;top:50%;width:60px;height:60px;margin-top:-30px;border-radius:50%;
+  background:radial-gradient(circle at 35% 30%,#fff7e2 0,var(--champ2) 30%,var(--champ) 70%,#a88a4a 100%);
+  box-shadow:0 8px 24px -6px rgba(196,169,107,.7),inset 0 -6px 12px rgba(120,90,30,.25);transform:scale(var(--lv,1));transition:transform .08s linear}
+.orb::after{content:"";position:absolute;inset:-10px;border-radius:50%;border:1px solid var(--champ2);opacity:.0;transition:opacity .3s}
+.running .orb::after{opacity:1;animation:breathe 2.4s ease-in-out infinite}
+@keyframes breathe{50%{transform:scale(1.12);opacity:.35}}
+.live .pair{font-size:12px;font-weight:700;letter-spacing:.02em;color:var(--dim)}
+.live .now{font:650 clamp(24px,3vw,36px)/1.2 Manrope,system-ui,sans-serif;letter-spacing:-.015em;color:var(--ink);text-wrap:balance;overflow-wrap:anywhere}
+.live .now.idle{font:400 clamp(26px,3.2vw,38px)/1.15 "Instrument Serif",Georgia,serif;letter-spacing:0;color:var(--dim);font-style:italic}
+.live .src{font-size:14px;color:var(--ink2);overflow-wrap:anywhere}
+
+.feedwrap{flex:1;min-height:0;background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);display:flex;flex-direction:column}
+.feedhead{display:flex;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid var(--line)}
+.feedhead h2{margin:0;font:400 22px/1 "Instrument Serif",Georgia,serif}
+.feedhead small{color:var(--dim);font-size:12px}
+.feed{flex:1;overflow-y:auto;padding:6px 20px 16px;scroll-behavior:smooth}
+.row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;padding:14px 0;border-bottom:1px solid #f0ebdf;animation:in .25s ease-out}
+.row:last-child{border-bottom:0}
+.chip{grid-row:span 2;align-self:start;margin-top:5px;font-size:11px;font-weight:700;letter-spacing:.03em;padding:4px 9px;border-radius:99px;white-space:nowrap}
+.chip.en{background:#f5edd8;color:#8a6d2c}
+.chip.ru{background:var(--blue2);color:#3d5a8f}
+.row .tr{font-size:var(--fs);line-height:1.3;font-weight:500;color:var(--ink);overflow-wrap:anywhere}
+.row .or{font-size:14px;color:var(--dim);overflow-wrap:anywhere}
+.empty{padding:28px 4px;color:var(--ink2);max-width:640px}
+.empty ol{margin:10px 0 0;padding-left:20px}.empty li{margin:4px 0}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+
+/* dock */
+.dock{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:8px;border-radius:99px;background:rgba(20,33,61,.94);backdrop-filter:blur(14px);box-shadow:0 18px 40px -12px rgba(20,33,61,.5);max-width:calc(100vw - 24px);flex-wrap:nowrap;justify-content:center}
+.go{height:52px;padding:0 26px;border:0;border-radius:99px;background:linear-gradient(135deg,#e9dcb8,#c4a96b);color:#14213d;font-weight:700;font-size:15px;display:flex;align-items:center;gap:10px;white-space:nowrap}
+.go.on{background:#fffdf8}
+.go .ic{width:10px;height:10px;border-radius:50%;background:#14213d}
+.go.on .ic{border-radius:2px;background:var(--warn)}
+.tool{height:44px;min-width:44px;padding:0 14px;border:0;border-radius:99px;background:rgba(255,255,255,.08);color:#eef0f6;font-size:13px;font-weight:600;white-space:nowrap;display:flex;align-items:center;gap:8px}
+.tool:hover{background:rgba(255,255,255,.14)}
+.tool[aria-pressed=false]{color:#8e96ac}
+.tool .sw{width:28px;height:16px;border-radius:99px;background:#5b6480;position:relative;transition:background .2s}
+.tool .sw::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;transition:left .2s}
+.tool[aria-pressed=true] .sw{background:var(--champ)}
+.tool[aria-pressed=true] .sw::after{left:14px}
+.toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--ink);color:#fff;font-size:13px;padding:10px 16px;border-radius:12px;opacity:0;pointer-events:none;transition:opacity .25s;max-width:90vw;text-align:center}
+.toast.show{opacity:1}
+.menu{position:fixed;bottom:92px;left:50%;transform:translateX(-50%);background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:0 18px 40px -12px rgba(20,33,61,.35);padding:6px;display:none;width:min(320px,calc(100vw - 24px));z-index:5}
+.menu.open{display:block}
+.menu button{display:block;width:100%;text-align:left;border:0;background:transparent;padding:12px 14px;border-radius:12px;font-weight:700;font-size:14px;color:var(--ink)}
+.menu button:hover{background:#f3eee2}
+.menu small{display:block;font-weight:500;color:var(--dim);font-size:12px;margin-top:2px}
+@media(max-width:640px){.dock{flex-wrap:nowrap;gap:4px;padding:6px}.go{padding:0 18px}#smaller,#bigger{display:none}.tool{padding:0 12px}.live{padding:22px 20px 20px 92px}.orb{left:18px;width:54px;height:54px;margin-top:-27px}.tool .lbl{display:none}.top{padding-top:14px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<div class="bar">
-  <div class="src">
-    <button class="go" id="sysBtn">▶ Computer audio</button>
-    <select id="sysLang" title="Language spoken in the computer audio">
-      <option value="en">they speak EN → RU</option>
-      <option value="ru">they speak RU → EN</option>
-    </select>
-    <span class="meter" title="Computer audio level"><i id="sysLvl"></i></span>
-  </div>
-  <div class="src">
-    <button class="go" id="micBtn">▶ My microphone</button>
-    <select id="micLang" title="Language you speak">
-      <option value="ru">I speak RU → EN</option>
-      <option value="en">I speak EN → RU</option>
-    </select>
-  </div>
+<header class="top">
+  <h1 class="brand">Live <i>Translator</i></h1>
   <span class="sp"></span>
-  <button id="smaller" title="Smaller text">A−</button>
-  <button id="bigger" title="Bigger text">A+</button>
-  <button id="copy">Copy all</button>
-  <button id="clear">Clear</button>
-</div>
-<main class="stage" id="stage">
-  <div class="empty" id="empty">
-    <b>Computer audio</b>: click the button, choose "Entire screen", turn on "Also share system audio" at the bottom and click "Share". Everything playing on the computer (Zoom, Teams, video) gets translated live.<br><br>
-    <b>My microphone</b>: translates what you say.<br><br>
-    Yellow is computer audio, teal is your microphone.
+  <div class="seg" id="mode" role="group" aria-label="Translation direction">
+    <button data-m="auto" aria-pressed="true">Auto EN ⇄ RU</button>
+    <button data-m="en" aria-pressed="false">EN → RU</button>
+    <button data-m="ru" aria-pressed="false">RU → EN</button>
   </div>
+  <span class="status" id="status"><span class="dot"></span><span id="statusTx">Ready</span></span>
+</header>
+
+<main id="app">
+  <section class="live" aria-live="polite">
+    <div class="orb" id="orb"></div>
+    <div class="pair" id="livePair">Waiting for the call</div>
+    <div class="now idle" id="liveNow">Press Start, share your screen with system audio, and talk.</div>
+    <div class="src" id="liveSrc"></div>
+  </section>
+
+  <section class="feedwrap">
+    <div class="feedhead"><h2>Transcript</h2><small id="count"></small></div>
+    <div class="feed" id="feed">
+      <div class="empty" id="empty">
+        <b>How it works</b>
+        <ol>
+          <li>Join your Zoom, Teams or Meet call as usual</li>
+          <li>Click <b>Start</b>, pick <b>Entire screen</b> and switch on <b>Also share system audio</b></li>
+          <li>Everyone speaks in turn: English is shown in Russian, Russian in English</li>
+          <li>Share this window in the call so both sides can read along</li>
+        </ol>
+      </div>
+    </div>
+  </section>
 </main>
-<div class="status" id="status">Works in Google Chrome on Windows and Mac.</div>
+
+<div class="dock">
+  <button class="go" id="go"><span class="ic"></span><span id="goTx">Start</span></button>
+  <button class="tool" id="mic" aria-pressed="true" title="Also translate your own voice (from your microphone)"><span class="sw"></span><span class="lbl">My voice</span></button>
+  <button class="tool" id="smaller" title="Smaller text">A−</button>
+  <button class="tool" id="bigger" title="Bigger text">A+</button>
+  <button class="tool" id="dl" title="Download transcript or protocol"><span class="lbl">Download</span><span aria-hidden="true">↓</span></button>
+  <button class="tool" id="copy" title="Copy transcript" aria-label="Copy transcript"><span aria-hidden="true">⧉</span></button>
+  <button class="tool" id="clear" title="Clear transcript" aria-label="Clear transcript"><span aria-hidden="true">✕</span></button>
+</div>
+<div class="menu" id="menu" role="menu">
+  <button id="dlProto" role="menuitem">Meeting protocol<small>Word file: date, duration, key points in EN and RU, full transcript</small></button>
+  <button id="dlTx" role="menuitem">Transcript<small>Text file: every phrase with time, original and translation</small></button>
+</div>
+<div class="toast" id="toast"></div>
 
 <script>
 {
 const $ = id => document.getElementById(id);
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-const LOC = {en:'en-US', ru:'ru-RU'};
-const other = l => l==='en' ? 'ru' : 'en';
-const lines = [];
-let fs = 26;
-try{ fs = +localStorage.getItem('tr-fs') || 26; }catch(e){}
-document.documentElement.style.setProperty('--fs', fs+'px');
+/* languages: add more here later */
+const LANGS = {en:{short:'EN', loc:'en-US'}, ru:{short:'RU', loc:'ru-RU'}};
+const PAIR = ['en','ru'];
+const target = l => l==='en' ? 'ru' : 'en';
 
-function status(msg, err){ const s=$('status'); s.textContent = msg; s.classList.toggle('err', !!err); }
-if(!SR) status('This browser cannot recognize speech. Open this page in Google Chrome.', true);
+const S = {mode:'auto', running:false, cur:'en', micOn:true, lines:[], interim:{en:'',ru:''}, liveTr:'', liveFor:'', autoBroken:false};
+let curFs=28;
+let display=null, micStream=null, ctx=null, dest=null, micGain=null, mixTrack=null, recs=[], meterOn=false;
 
-/* ---------- translation: Chrome on-device first, Google Translate fallback ---------- */
+try{ const s=JSON.parse(localStorage.getItem('lt2')||'{}'); if(s.mode) S.mode=s.mode; if(s.mic===false) S.micOn=false; if(s.fs) setFs(s.fs,true); }catch(e){}
+function save(){ try{ localStorage.setItem('lt2', JSON.stringify({mode:S.mode, mic:S.micOn, fs:curFs})); }catch(e){} }
+
+/* ---------- UI helpers ---------- */
+function setStatus(tx, kind){ const s=$('status'); s.className='status'+(kind?' '+kind:''); $('statusTx').textContent=tx; }
+let toastT; function toast(tx){ const t=$('toast'); t.textContent=tx; t.classList.add('show'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'), 4200); }
+function paintMode(){ for(const b of $('mode').children) b.setAttribute('aria-pressed', b.dataset.m===S.mode); }
+function paintMic(){ $('mic').setAttribute('aria-pressed', S.micOn); }
+function setFs(v,quiet){ curFs=Math.max(18,Math.min(52,v)); document.documentElement.style.setProperty('--fs',curFs+'px'); if(!quiet) save(); }
+paintMode(); paintMic();
+if(!SR){ setStatus('Open in Google Chrome','err'); }
+
+/* ---------- translation ---------- */
 const translators = {};
 async function prepTranslators(){
   if(!('Translator' in self)) return;
-  for(const [a,b] of [['en','ru'],['ru','en']]){
-    const k=a+b; if(translators[k]) continue;
-    try{
-      const av = await Translator.availability({sourceLanguage:a,targetLanguage:b});
-      if(av==='unavailable') continue;
-      translators[k] = Translator.create({sourceLanguage:a,targetLanguage:b}).catch(()=>null);
-    }catch(e){}
-  }
+  for(const a of PAIR){ const b=target(a), k=a+b; if(translators[k]) continue;
+    try{ if(await Translator.availability({sourceLanguage:a,targetLanguage:b})!=='unavailable') translators[k]=Translator.create({sourceLanguage:a,targetLanguage:b}).catch(()=>null); }catch(e){} }
 }
 async function translate(text, from){
-  const to = other(from);
-  const t = await translators[from+to];
+  const to=target(from), t=await translators[from+to];
   if(t){ try{ return await t.translate(text); }catch(e){} }
   try{
-    const r = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl='+from+'&tl='+to+'&q='+encodeURIComponent(text));
-    const j = await r.json();
-    return j[0].map(x=>x[0]).join('');
-  }catch(e){ return '⚠ translation failed'; }
+    const r=await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl='+from+'&tl='+to+'&q='+encodeURIComponent(text));
+    const j=await r.json(); return j[0].map(x=>x[0]).join('');
+  }catch(e){ return '⚠ translation unavailable'; }
+}
+/* live translation of the phrase still being spoken: one request in flight, always the newest text */
+let liveBusy=false, liveSeq=0;
+async function liveTranslate(){
+  if(liveBusy) return;
+  const lang=S.cur, text=S.interim[lang]; if(!text) return;
+  liveBusy=true; const my=++liveSeq;
+  const tr=await translate(text, lang);
+  liveBusy=false;
+  if(my===liveSeq && S.interim[lang]){ S.liveTr=tr; S.liveFor=lang; renderLive(); }
+  if(S.interim[S.cur] && S.interim[S.cur]!==text) liveTranslate();
 }
 
 /* ---------- rendering ---------- */
-const live = {sys:'', mic:''};
-const liveTr = {sys:'', mic:''};
-const busy = {sys:false, mic:false}, seq = {sys:0, mic:0};
-/* live translation of words still being spoken: re-translate the growing phrase, at most one request at a time */
-async function liveTranslate(ch, lang){
-  if(busy[ch]) return;
-  const text = live[ch]; if(!text) return;
-  busy[ch] = true; const my = ++seq[ch];
-  const tr = await translate(text, lang);
-  busy[ch] = false;
-  if(my === seq[ch] && live[ch]){ liveTr[ch] = tr; render(); }
-  if(live[ch] && live[ch] !== text) liveTranslate(ch, lang);
-}
-function render(){
-  const st=$('stage');
-  const stick = st.scrollHeight - st.scrollTop - st.clientHeight < 100;
-  st.textContent='';
-  if(!lines.length && !live.sys && !live.mic){ st.append($('empty') || mkEmpty()); }
-  for(const l of lines.slice(-200)){
-    const d=document.createElement('div'); d.className='ln '+l.ch;
-    const tr=document.createElement('div'); tr.className='tr'; tr.textContent = l.tr || '…';
-    const or=document.createElement('div'); or.className='or'; or.textContent = l.orig;
-    d.append(tr,or); st.append(d);
+function renderLive(){
+  const lang=S.cur, text=S.interim[lang];
+  const now=$('liveNow');
+  if(text){
+    $('livePair').textContent = LANGS[lang].short+' → '+LANGS[target(lang)].short+' · speaking';
+    now.textContent = (S.liveFor===lang && S.liveTr) ? S.liveTr : '…';
+    now.classList.remove('idle');
+    $('liveSrc').textContent = text;
+  } else {
+    const last=S.lines[S.lines.length-1];
+    if(last){
+      $('livePair').textContent = LANGS[last.lang].short+' → '+LANGS[target(last.lang)].short;
+      now.textContent = last.tr || '…'; now.classList.remove('idle');
+      $('liveSrc').textContent = last.orig;
+    } else if(S.running){
+      $('livePair').textContent='Listening'; now.textContent='Waiting for someone to speak…'; now.classList.add('idle'); $('liveSrc').textContent='';
+    } else {
+      $('livePair').textContent='Waiting for the call'; now.textContent='Press Start, share your screen with system audio, and talk.'; now.classList.add('idle'); $('liveSrc').textContent='';
+    }
   }
-  for(const ch of ['sys','mic']) if(live[ch]){
-    const d=document.createElement('div'); d.className='ln live '+ch;
-    const tr=document.createElement('div'); tr.className='tr'; tr.textContent = liveTr[ch] || live[ch];
-    const or=document.createElement('div'); or.className='or'; or.textContent = live[ch];
-    d.append(tr,or); st.append(d);
+}
+const emptyEl=$('empty');
+function renderFeed(){
+  const f=$('feed'); const stick=f.scrollHeight-f.scrollTop-f.clientHeight<120;
+  f.textContent='';
+  if(!S.lines.length){ f.append(emptyEl); $('count').textContent=''; return; }
+  for(const l of S.lines.slice(-300)){
+    const r=document.createElement('div'); r.className='row';
+    const c=document.createElement('span'); c.className='chip '+l.lang; c.textContent=LANGS[l.lang].short+' → '+LANGS[target(l.lang)].short;
+    const tr=document.createElement('div'); tr.className='tr'; tr.textContent=l.tr||'…';
+    const or=document.createElement('div'); or.className='or'; or.textContent=l.orig;
+    r.append(c,tr,or); f.append(r);
   }
-  if(stick) st.scrollTop = st.scrollHeight;
+  $('count').textContent=S.lines.length+(S.lines.length===1?' phrase':' phrases');
+  if(stick) f.scrollTop=f.scrollHeight;
 }
-const emptyEl = $('empty'); function mkEmpty(){ return emptyEl; }
+function render(){ renderLive(); renderFeed(); }
 
-async function addLine(ch, lang, text){
-  const l = {ch, lang, orig:text, tr:liveTr[ch]||''};
-  seq[ch]++; liveTr[ch]=''; live[ch]='';
-  lines.push(l); render();
-  l.tr = await translate(text, lang); render();
+async function addLine(lang, text){
+  const l={lang, orig:text, tr:(S.liveFor===lang && S.liveTr) || '', t:Date.now()};
+  liveSeq++; S.liveTr=''; S.interim[lang]='';
+  S.lines.push(l); render();
+  l.tr=await translate(text, lang); render();
 }
 
-/* ---------- a listening channel ---------- */
-function Channel(ch, btn, sel){
-  let active=false, rec=null, track=null, stream=null, fastFails=0, startedAt=0, lastErr='', meterStop=null;
-  const label = ch==='sys' ? 'Computer audio' : 'My microphone';
-  function ui(){ btn.classList.toggle('on',active); btn.textContent = (active?'■ ':'▶ ')+label; }
-  function startRec(){
-    if(!active) return;
-    rec = new SR();
-    rec.lang = LOC[sel.value]; rec.continuous = true; rec.interimResults = true;
-    rec.onresult = e => {
+/* ---------- language arbitration (auto mode) ----------
+   Two recognizers listen to the same audio, one in English and one in Russian.
+   For each phrase we keep the version the engine is more confident about. */
+let pending=[], pendT=null, lastWin={lang:null, at:0, conf:0};
+const wc = s => s.trim().split(/\s+/).filter(Boolean).length;
+function onFinal(lang, text, conf){
+  if(S.mode!=='auto' || S.autoBroken){ S.cur=lang; addLine(lang,text); return; }
+  const now=Date.now();
+  if(lastWin.lang && lang!==lastWin.lang && now-lastWin.at<2500 && conf<=lastWin.conf+0.15) return; // late echo of a decided phrase
+  pending.push({lang,text,conf,t:now});
+  clearTimeout(pendT); pendT=setTimeout(resolve, 800);
+}
+function resolve(){
+  const by={}; for(const p of pending){ (by[p.lang] ||= {text:[],conf:0,n:0,w:0}); const b=by[p.lang]; b.text.push(p.text); b.conf+=p.conf; b.n++; b.w+=wc(p.text); }
+  pending=[];
+  let win=null, best=-1;
+  for(const lang of Object.keys(by)){
+    const b=by[lang], score=(b.conf/b.n) + (lang===S.cur?0.03:0);
+    if(score>best+1e-6 || (Math.abs(score-best)<1e-6 && win && b.w>by[win].w)){ best=score; win=lang; }
+  }
+  if(!win) return;
+  S.cur=win; lastWin={lang:win, at:Date.now(), conf:by[win].conf/by[win].n};
+  for(const l of PAIR) if(l!==win) S.interim[l]='';
+  addLine(win, by[win].text.join(' '));
+}
+
+/* ---------- recognizers ---------- */
+function makeRec(lang, track){
+  const R={lang, alive:true, fast:0, at:0, err:'', rec:null};
+  function go(){
+    if(!R.alive) return;
+    const rec=new SR(); R.rec=rec;
+    rec.lang=LANGS[lang].loc; rec.continuous=true; rec.interimResults=true; rec.maxAlternatives=1;
+    rec.onresult=e=>{
       let interim='';
       for(let i=e.resultIndex;i<e.results.length;i++){
         const r=e.results[i];
-        if(r.isFinal){ const t=r[0].transcript.trim(); if(t) addLine(ch, sel.value, t); }
-        else interim += r[0].transcript;
+        if(r.isFinal){ const t=r[0].transcript.trim(); if(t) onFinal(lang, t, r[0].confidence||0); }
+        else interim+=r[0].transcript;
       }
-      live[ch]=interim.trim(); if(!live[ch]) liveTr[ch]='';
-      render(); fastFails=0; lastErr='';
-      if(live[ch]) liveTranslate(ch, sel.value);
+      S.interim[lang]=interim.trim(); R.fast=0; R.err='';
+      if(S.mode==='auto' && !S.autoBroken && lang!==S.cur && S.interim[lang] && !S.interim[S.cur]) { /* other engine hears nothing: switch */ S.cur=lang; }
+      if(lang===S.cur){ renderLive(); if(S.interim[lang]) liveTranslate(); }
     };
-    rec.onerror = e => {
-      lastErr = e.error;
-      if(e.error==='no-speech' || e.error==='aborted') return;
-      if(e.error==='not-allowed'){ status('No microphone access. Allow it in the Chrome address bar.', true); stop(); return; }
-      status('Recognition error: '+e.error, true);
+    rec.onerror=e=>{ R.err=e.error; if(e.error==='not-allowed'||e.error==='service-not-allowed'){ R.alive=false; fail('Chrome blocked speech recognition ('+e.error+'). Update Chrome and try again.'); } };
+    rec.onend=()=>{
+      S.interim[lang]=''; if(lang===S.cur) renderLive();
+      if(!R.alive || !S.running) return;
+      R.fast = Date.now()-R.at<1500 ? R.fast+1 : 0;
+      if(R.fast>6){ R.alive=false; recDied(R); return; }
+      setTimeout(go, Math.min(250+R.fast*400, 2500));
     };
-    rec.onend = () => {
-      live[ch]=''; liveTr[ch]=''; render();
-      if(!active) return;
-      fastFails = Date.now()-startedAt < 1500 ? fastFails+1 : 0;
-      if(fastFails > 8){ status('Recognition keeps stopping ('+(lastErr||'no error code')+'). '+hint(lastErr), true); stop(); return; }
-      setTimeout(startRec, Math.min(250 + fastFails*400, 3000));
-    };
-    startedAt = Date.now();
-    try{ track ? rec.start(track) : rec.start(); }
-    catch(err){
-      status(ch==='sys' ? 'Your Chrome cannot recognize computer audio. Update Chrome (Menu → Help → About Google Chrome).' : 'Could not start the microphone: '+err.message, true);
-      stop();
-    }
+    R.at=Date.now();
+    try{ rec.start(track); }catch(err){ R.alive=false; recDied(R, err); }
   }
-  async function start(){
-    if(!SR) return;
-    prepTranslators();
-    if(ch==='sys'){
-      try{
-        stream = await navigator.mediaDevices.getDisplayMedia({video:true, audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}, systemAudio:'include', selfBrowserSurface:'exclude'});
-      }catch(e){ status('Screen sharing was not allowed, audio translation not started.', true); return; }
-      track = stream.getAudioTracks()[0];
-      if(!track){ stream.getTracks().forEach(t=>t.stop()); status('No audio captured. Choose "Entire screen" and turn on "Also share system audio".', true); return; }
-      track.onended = stop;
-      stream.getVideoTracks().forEach(v=>{ v.onended = stop; });
-    }
-    active=true; fastFails=0; lastErr=''; ui();
-    if(ch==='sys') meterStop = meter(track);
-    status(ch==='sys' ? 'Listening to computer audio…' : 'Listening to the microphone…');
-    startRec();
-  }
-  function stop(){
-    active=false; try{ rec && rec.abort(); }catch(e){}
-    if(meterStop){ meterStop(); meterStop=null; }
-    if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; track=null; }
-    live[ch]=''; ui(); render();
-  }
-  btn.addEventListener('click', ()=> active ? stop() : start());
-  sel.addEventListener('change', ()=>{ if(active){ try{ rec.abort(); }catch(e){} } });
-  ui();
+  R.stop=()=>{ R.alive=false; try{ R.rec&&R.rec.abort(); }catch(e){} try{ track.stop(); }catch(e){} };
+  go();
+  return R;
 }
-function hint(err){
-  return ({'network':'No connection to the speech service: check the internet / VPN.',
-    'service-not-allowed':'Chrome blocked speech recognition here. Update Chrome; if it persists, tell Claude.',
-    'not-allowed':'Allow microphone access in the Chrome address bar.',
-    'audio-capture':'No audio reached the recognizer.',
-    'language-not-supported':'This language is not supported by your Chrome.',
-    'no-speech':'No speech heard: check that the level bar moves when people talk.'})[err] || 'Update Chrome and try again.';
+function recDied(R, err){
+  if(!S.running) return;
+  const alive=recs.filter(r=>r.alive);
+  if(S.mode==='auto' && alive.length){
+    S.autoBroken=true; S.cur=alive[0].lang;
+    toast('Auto-detect is not supported by this Chrome. Pick EN → RU or RU → EN at the top.');
+    return;
+  }
+  fail(err && /track|argument|parameter/i.test(String(err)) ? 'This Chrome cannot read call audio. Update Chrome (Menu → Help → About Google Chrome).' : 'Speech recognition keeps stopping'+(R.err?' ('+R.err+')':'')+'. Check the internet and try again.');
 }
-/* audio level bar: shows whether computer audio is really being captured */
-function meter(track){
+function startRecs(){
+  recs.forEach(r=>r.stop()); recs=[]; S.autoBroken=false; S.interim={en:'',ru:''};
+  const langs = S.mode==='auto' ? PAIR : [S.mode];
+  if(S.mode!=='auto') S.cur=S.mode;
+  for(const l of langs) recs.push(makeRec(l, mixTrack.clone()));
+}
+
+/* ---------- audio: call audio from the computer + optionally your microphone ---------- */
+async function start(){
+  if(!SR) return toast('Open this page in Google Chrome on a computer.');
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return toast('This device cannot share system audio. Use Chrome on a computer.');
+  prepTranslators();
+  ctx=new AudioContext(); /* created inside the click so Chrome lets it run */
   try{
-    const ac = new AudioContext(), src = ac.createMediaStreamSource(new MediaStream([track])), an = ac.createAnalyser();
-    an.fftSize = 512; src.connect(an);
-    const buf = new Uint8Array(an.fftSize), bar = $('sysLvl'); let on = true;
-    (function loop(){ if(!on) return; an.getByteTimeDomainData(buf); let m=0; for(const v of buf) m=Math.max(m,Math.abs(v-128)); bar.style.width=Math.min(100,m*1.6)+'%'; requestAnimationFrame(loop); })();
-    return () => { on=false; bar.style.width='0'; ac.close(); };
+    display=await navigator.mediaDevices.getDisplayMedia({video:true, audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}, systemAudio:'include', selfBrowserSurface:'exclude'});
+  }catch(e){ ctx.close(); ctx=null; setStatus('Ready'); return toast('Screen sharing was cancelled.'); }
+  const sys=display.getAudioTracks()[0];
+  if(!sys){ display.getTracks().forEach(t=>t.stop()); display=null; ctx.close(); ctx=null; return toast('No sound captured. Choose "Entire screen" and switch on "Also share system audio".'); }
+  display.getTracks().forEach(t=>t.addEventListener('ended', stop));
+  if(ctx.state!=='running'){ try{ await ctx.resume(); }catch(e){} }
+  dest=ctx.createMediaStreamDestination();
+  const an=ctx.createAnalyser(); an.fftSize=512; an.connect(dest);
+  ctx.createMediaStreamSource(new MediaStream([sys])).connect(an);
+  micGain=ctx.createGain(); micGain.gain.value=S.micOn?1:0; micGain.connect(an);
+  if(S.micOn) await attachMic();
+  mixTrack=dest.stream.getAudioTracks()[0];
+  if(!S.sessionStart) S.sessionStart=Date.now();
+  S.running=true; document.body.classList.add('running');
+  $('go').classList.add('on'); $('goTx').textContent='Stop';
+  setStatus('Listening','on');
+  startRecs(); meter(an); render();
+}
+async function attachMic(){
+  if(micStream || !ctx) return;
+  try{
+    micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    ctx.createMediaStreamSource(micStream).connect(micGain);
+  }catch(e){ S.micOn=false; paintMic(); save(); toast('No microphone access: only the other side will be translated.'); }
+}
+function stop(){
+  if(!S.running && !display) return;
+  S.running=false; S.sessionEnd=Date.now(); meterOn=false; document.body.classList.remove('running');
+  recs.forEach(r=>r.stop()); recs=[];
+  [display,micStream].forEach(s=>s&&s.getTracks().forEach(t=>t.stop())); display=null; micStream=null;
+  try{ ctx&&ctx.close(); }catch(e){} ctx=null; mixTrack=null;
+  S.interim={en:'',ru:''};
+  $('go').classList.remove('on'); $('goTx').textContent='Start'; $('orb').style.setProperty('--lv',1);
+  setStatus('Stopped'); render();
+}
+function fail(msg){ stop(); setStatus('Error','err'); toast(msg); }
+function meter(an){
+  meterOn=true; const buf=new Uint8Array(an.fftSize), orb=$('orb');
+  (function loop(){ if(!meterOn) return; an.getByteTimeDomainData(buf); let m=0; for(const v of buf){ const d=Math.abs(v-128); if(d>m) m=d; }
+    orb.style.setProperty('--lv', (1+Math.min(m,64)/64*0.45).toFixed(3)); requestAnimationFrame(loop); })();
+}
+
+/* ---------- controls ---------- */
+$('go').onclick=()=> S.running ? stop() : start();
+$('mode').onclick=e=>{ const b=e.target.closest('button'); if(!b||b.dataset.m===S.mode) return; S.mode=b.dataset.m; paintMode(); save(); if(S.running) startRecs(); };
+$('mic').onclick=async()=>{ S.micOn=!S.micOn; paintMic(); save(); if(micGain) micGain.gain.value=S.micOn?1:0; if(S.micOn && S.running) await attachMic(); toast(S.micOn?'Your voice will be translated too.':'Your voice is no longer translated.'); };
+$('smaller').onclick=()=>setFs(curFs-3);
+$('bigger').onclick=()=>setFs(curFs+3);
+$('clear').onclick=()=>{ S.lines=[]; S.sessionStart=S.running?Date.now():0; render(); };
+
+/* ---------- downloads: transcript and meeting protocol ---------- */
+const pad=n=>String(n).padStart(2,'0');
+const hm=t=>{ const d=new Date(t); return pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds()); };
+const day=t=>{ const d=new Date(t); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); };
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function span(){ const a=S.sessionStart||(S.lines[0]&&S.lines[0].t)||Date.now(); const b=S.running?Date.now():(S.sessionEnd||(S.lines.length?S.lines[S.lines.length-1].t:Date.now())); return {a,b,min:Math.max(1,Math.round((b-a)/60000))}; }
+function saveFile(name, body, type){
+  const url=URL.createObjectURL(new Blob([body],{type})); const a=document.createElement('a');
+  a.href=url; a.download=name; document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),4000);
+}
+function transcriptText(){
+  const {a,b,min}=span();
+  const head='Live Translator transcript\n'+day(a)+', '+hm(a).slice(0,5)+' to '+hm(b).slice(0,5)+' ('+min+' min)\n\n';
+  return head+S.lines.map(l=>'['+hm(l.t)+'] '+LANGS[l.lang].short+': '+l.orig+'\n           '+LANGS[target(l.lang)].short+': '+l.tr).join('\n\n')+'\n';
+}
+async function keyPoints(){
+  const en=S.lines.map(l=>l.lang==='en'?l.orig:l.tr).filter(Boolean).join('\n').slice(-14000);
+  if(!en || !('Summarizer' in self)) return null;
+  try{
+    if(await Summarizer.availability()==='unavailable') return null;
+    const sm=await Summarizer.create({type:'key-points', format:'plain-text', length:'long', sharedContext:'Transcript of a business video call between English and Russian speakers.'});
+    const out=await sm.summarize(en); sm.destroy && sm.destroy();
+    return out.split(/\n+/).map(s=>s.replace(/^[\s*\-\u2022\d.)]+/,'').trim()).filter(Boolean);
   }catch(e){ return null; }
 }
-Channel('sys', $('sysBtn'), $('sysLang'));
-Channel('mic', $('micBtn'), $('micLang'));
-
-/* ---------- toolbar ---------- */
-function setFs(v){ fs=Math.max(16,Math.min(48,v)); document.documentElement.style.setProperty('--fs',fs+'px'); try{localStorage.setItem('tr-fs',fs);}catch(e){} }
-$('smaller').onclick=()=>setFs(fs-3);
-$('bigger').onclick=()=>setFs(fs+3);
-$('clear').onclick=()=>{ lines.length=0; render(); };
+async function protocolDoc(){
+  const {a,b,min}=span();
+  const pts=await keyPoints();
+  let ptsRu=null; if(pts){ ptsRu=[]; for(const p of pts) ptsRu.push(await translate(p,'en')); }
+  const rows=S.lines.map(l=>'<tr><td>'+hm(l.t)+'</td><td>'+LANGS[l.lang].short+'</td><td>'+esc(l.orig)+'</td><td>'+esc(l.tr)+'</td></tr>').join('');
+  const list=arr=>'<ul>'+arr.map(p=>'<li>'+esc(p)+'</li>').join('')+'</ul>';
+  const summary = pts ? '<h2>Key points</h2>'+list(pts)+'<h2>\u041a\u043b\u044e\u0447\u0435\u0432\u044b\u0435 \u043c\u043e\u043c\u0435\u043d\u0442\u044b</h2>'+list(ptsRu)
+    : '<p class="note">Automatic key points need Chrome\u2019s built-in AI, which is not available on this computer. The full transcript is below.</p>';
+  return '<html><head><meta charset="utf-8"><title>Meeting protocol</title><style>body{font-family:Calibri,Arial,sans-serif;color:#14213d;font-size:11pt}h1{font-family:Georgia,serif;font-weight:normal;font-size:22pt;margin:0 0 4pt}h2{font-size:13pt;margin:16pt 0 6pt;color:#14213d}.meta td{padding:2pt 12pt 2pt 0}.note{color:#6b7280}table.t{border-collapse:collapse;width:100%}table.t th,table.t td{border:1px solid #d9d2c1;padding:4pt 6pt;vertical-align:top;text-align:left}table.t th{background:#f3eee2}</style></head><body>'
+    +'<h1>Meeting protocol</h1><table class="meta"><tr><td><b>Date</b></td><td>'+day(a)+'</td></tr><tr><td><b>Time</b></td><td>'+hm(a).slice(0,5)+' to '+hm(b).slice(0,5)+'</td></tr><tr><td><b>Duration</b></td><td>'+min+' min</td></tr><tr><td><b>Languages</b></td><td>English, Russian</td></tr><tr><td><b>Phrases</b></td><td>'+S.lines.length+'</td></tr></table>'
+    +summary+'<h2>Transcript</h2><table class="t"><tr><th>Time</th><th>Lang</th><th>Original</th><th>Translation</th></tr>'+rows+'</table>'
+    +'<p class="note">Generated by Live Translator. Machine transcription and translation may contain errors.</p></body></html>';
+}
+const menu=$('menu');
+$('dl').onclick=e=>{ e.stopPropagation(); if(!S.lines.length) return toast('Nothing to download yet.'); menu.classList.toggle('open'); };
+document.addEventListener('click',e=>{ if(!menu.contains(e.target)) menu.classList.remove('open'); });
+$('dlTx').onclick=()=>{ menu.classList.remove('open'); saveFile('transcript-'+day(span().a)+'.txt', transcriptText(), 'text/plain;charset=utf-8'); };
+$('dlProto').onclick=async()=>{ menu.classList.remove('open'); toast('Preparing the protocol\u2026'); const doc=await protocolDoc(); saveFile('meeting-protocol-'+day(span().a)+'.doc', '\ufeff'+doc, 'application/msword'); toast('Protocol downloaded.'); };
 $('copy').onclick=async()=>{
-  const txt = lines.map(l=>(l.ch==='sys'?'[Computer] ':'[Me] ')+l.orig+'\n→ '+l.tr).join('\n\n');
-  try{ await navigator.clipboard.writeText(txt); status('Copied'); }catch(e){ status('Could not copy', true); }
+  if(!S.lines.length) return toast('Nothing to copy yet.');
+  const tx=S.lines.map(l=>'['+LANGS[l.lang].short+'] '+l.orig+'\n['+LANGS[target(l.lang)].short+'] '+l.tr).join('\n\n');
+  try{ await navigator.clipboard.writeText(tx); toast('Transcript copied.'); }catch(e){ toast('Could not copy.'); }
 };
+render();
 }
 </script>
 </body>
