@@ -221,7 +221,7 @@ ru:{
   txHead:'Транскрипт Live Translator', fProto:'protokol-vstrechi', fTx:'transkript'
 }};
 
-const S = {mode:'auto', running:false, cur:'en', micOn:true, lines:[], interim:{en:'',ru:''}, liveTr:'', liveFor:'', autoBroken:false, ui:'en', statusKey:'ready', statusKind:''};
+const S = {mode:'auto', running:false, cur:'en', micOn:true, lines:[], interim:{en:'',ru:''}, liveTr:'', liveFor:'', autoBroken:false, btr:{}, ui:'en', statusKey:'ready', statusKind:''};
 let curFs=20;
 let display=null, micStream=null, ctx=null, dest=null, micGain=null, mixTrack=null, recs=[], meterOn=false;
 
@@ -257,13 +257,31 @@ async function prepTranslators(){
   for(const a of PAIR){ const b=target(a), k=a+b; if(translators[k]) continue;
     try{ if(await Translator.availability({sourceLanguage:a,targetLanguage:b})!=='unavailable') translators[k]=Translator.create({sourceLanguage:a,targetLanguage:b}).catch(()=>null); }catch(e){} }
 }
+/* Google Translate first (better quality), Chrome's on-device translator only as a fallback */
 async function translate(text, from){
-  const to=target(from), t=await translators[from+to];
-  if(t){ try{ return await t.translate(text); }catch(e){} }
+  const to=target(from);
   try{
     const r=await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl='+from+'&tl='+to+'&q='+encodeURIComponent(text));
-    const j=await r.json(); return j[0].map(x=>x[0]).join('');
-  }catch(e){ return T('failed'); }
+    if(r.ok){ const j=await r.json(); const out=j[0].map(x=>x[0]).join(''); if(out) return out; }
+  }catch(e){}
+  const t=await translators[from+to];
+  if(t){ try{ return await t.translate(text); }catch(e){} }
+  return T('failed');
+}
+/* paragraphs: phrases of one speaker, up to ~700 characters, without long pauses */
+function groupBlocks(lines){
+  const blocks=[];
+  for(const l of lines){ const b=blocks[blocks.length-1];
+    if(b && b.lang===l.lang && l.t-b.end<8000 && b.len+l.orig.length<700){ b.items.push(l); b.end=l.t; b.len+=l.orig.length+1; }
+    else blocks.push({key:l.t, lang:l.lang, items:[l], end:l.t, len:l.orig.length}); }
+  return blocks;
+}
+/* re-translate the whole paragraph at once, so every sentence is translated in context */
+async function refineBlock(){
+  const bl=groupBlocks(S.lines); const b=bl[bl.length-1]; if(!b || b.items.length<2) return;
+  const n=b.items.length, tr=await translate(b.items.map(o=>o.orig).join(' '), b.lang);
+  if(tr===T('failed')) return;
+  const cur=S.btr[b.key]; if(!cur || cur.n<=n){ S.btr[b.key]={n,tr}; render(); }
 }
 /* live translation of the phrase still being spoken: one request in flight, always the newest text */
 let liveBusy=false, liveSeq=0, liveTimer=null, lastLive=0;
@@ -310,15 +328,14 @@ function renderFeed(){
   const frag=document.createDocumentFragment();
   const lang=S.cur, itext=S.interim[lang];
   if(!S.lines.length && !itext){ f.replaceChildren(emptyEl); $('count').textContent=''; return; }
-  const blocks=[];
-  for(const l of S.lines.slice(-400)){ const b=blocks[blocks.length-1]; if(b && b.lang===l.lang && l.t-b.end<8000){ b.items.push(l); b.end=l.t; } else blocks.push({lang:l.lang, items:[l], end:l.t}); }
+  const blocks=groupBlocks(S.lines).slice(-60);
   if(itext){ const b=blocks[blocks.length-1]; if(!(b && b.lang===lang && Date.now()-b.end<8000)) blocks.push({lang, items:[], end:Date.now()}); }
   blocks.forEach((b,i)=>{
     const r=document.createElement('div'); r.className='row';
     const m=document.createElement('div'); m.className='meta';
     const c=document.createElement('span'); c.className='chip '+b.lang; c.textContent=dir(b.lang); m.append(c);
     const cols=document.createElement('div'); cols.className='cols';
-    const tr=document.createElement('div'); tr.className='tr'; tr.textContent=b.items.map(l=>l.tr||'…').join(' ');
+    const tr=document.createElement('div'); tr.className='tr'; const bt=b.key&&S.btr[b.key]; tr.textContent=(bt ? [bt.tr, ...b.items.slice(bt.n).map(l=>l.tr||'…')] : b.items.map(l=>l.tr||'…')).join(' ');
     const or=document.createElement('div'); or.className='or'; or.textContent=b.items.map(l=>l.orig).join(' ');
     if(itext && i===blocks.length-1){
       const s1=document.createElement('span'); s1.className='tail'; s1.textContent=(b.items.length?' ':'')+((S.liveFor===lang && S.liveTr)?S.liveTr:'…'); tr.append(s1);
@@ -337,6 +354,7 @@ async function addLine(lang, text){
   liveSeq++; S.liveTr=''; S.interim[lang]='';
   S.lines.push(l); render();
   l.tr=await translate(text, lang); render();
+  refineBlock();
 }
 
 /* ---------- language arbitration (auto mode) ----------
@@ -356,7 +374,7 @@ function resolve(){
   pending=[];
   let win=null, best=-1;
   for(const lang of Object.keys(by)){
-    const b=by[lang], score=(b.conf/b.n) + (lang===S.cur?0.03:0);
+    const b=by[lang], score=(b.conf/b.n) + (lang===S.cur?0.08:0);
     if(score>best+1e-6 || (Math.abs(score-best)<1e-6 && win && b.w>by[win].w)){ best=score; win=lang; }
   }
   if(!win) return;
@@ -472,7 +490,7 @@ $('copy').onclick=async()=>{
   const tx=S.lines.map(l=>'['+LANGS[l.lang].short+'] '+l.orig+'\n['+LANGS[target(l.lang)].short+'] '+l.tr).join('\n\n');
   try{ await navigator.clipboard.writeText(tx); toast(T('tCopied')); }catch(e){ toast(T('tCopyFail')); }
 };
-$('clear').onclick=()=>{ S.lines=[]; S.sessionStart=S.running?Date.now():0; render(); };
+$('clear').onclick=()=>{ S.lines=[]; S.btr={}; S.sessionStart=S.running?Date.now():0; render(); };
 
 /* ---------- downloads: transcript and meeting protocol ---------- */
 const pad=n=>String(n).padStart(2,'0');
