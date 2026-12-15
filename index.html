@@ -19,6 +19,9 @@ button{font:inherit;cursor:pointer}
 .brand{font:400 28px/1 "Instrument Serif",Georgia,serif;margin:0}
 .brand i{color:var(--champ)}
 .sp{flex:1}
+.micpick{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--ink2)}
+.micpick[hidden]{display:none}
+.micpick select{font:inherit;font-weight:700;color:var(--ink);border:1px solid var(--line);background:var(--card);border-radius:99px;height:34px;padding:0 10px;max-width:230px;cursor:pointer}
 .status{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--ink2);white-space:nowrap}
 .status .dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
 .status.on .dot{background:var(--ok);animation:ping 1.6s infinite}
@@ -48,6 +51,7 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax
 <header class="top">
   <h1 class="brand">Live <i>Translator</i></h1>
   <span class="sp"></span>
+  <label class="micpick" id="micpick" hidden>Mic <select id="micSel" title="Microphone for your voice"></select></label>
   <span class="status" id="status"><span class="dot"></span><span id="statusTx">Ready</span></span>
   <button class="go" id="go"><span class="ic"></span><span id="goTx">Start</span></button>
 </header>
@@ -64,7 +68,7 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const LANGS = {ru:{loc:'ru-RU', to:'en', hint:'When someone speaks Russian, the English translation appears here.'},
                en:{loc:'en-US', to:'ru', hint:'Когда кто-то говорит по-английски, здесь появляется перевод на русский.'}};
 const S = {running:false, cur:'ru', lines:[], interim:{ru:'',en:''}, start:{ru:0,en:0}, liveTr:{ru:'',en:''}, btr:{}};
-let display=null, micStream=null, ctx=null, mixTrack=null, recs=[];
+let display=null, ctx=null, mixTrack=null, mixNode=null, recs=[];
 
 /* ---------- small helpers ---------- */
 function setStatus(tx, kind){ $('status').className='status'+(kind?' '+kind:''); $('statusTx').textContent=tx; }
@@ -115,7 +119,7 @@ async function loadLID(){
     LID.ids={en:gc.lang_to_id['<|en|>'], ru:gc.lang_to_id['<|ru|>']};
     LID.state='ready';
   }catch(e){ console.warn('Language detector unavailable', e); LID.state='failed'; }
-  if(S.running) setStatus('Listening','on');
+  if(S.running) showListening();
 }
 let lidBusy=Promise.resolve();
 function detect(samples){
@@ -268,6 +272,59 @@ function makeRec(lang, track){
   go(); return R;
 }
 
+/* ---------- microphone: picks the one you actually speak into ----------
+   A web page cannot see which microphone Zoom uses, so every connected microphone is opened and
+   only the one with your voice (the loudest) goes into translation. It starts with the Windows
+   "communications" device or a headset, and switches when you speak into another one. */
+const MIC={list:[], active:null, timer:null, manual:null};
+try{ MIC.manual=localStorage.getItem('lt-mic')||null; }catch(e){}
+const HEADSET=/headset|headphone|hands-?free|airpods|buds|bluetooth|usb|jabra|plantronics|poly|logi|sennheiser|bose|sony|epos|hyperx|razer|steelseries|corsair|yeti|rode|shure|гарнитур|наушник/i;
+const BUILTIN=/array|internal|built-?in|встро|smart sound|macbook/i;
+const openMic=id=>navigator.mediaDevices.getUserMedia({audio:{deviceId:id?{exact:id}:undefined, echoCancellation:true, noiseSuppression:true, autoGainControl:true}});
+const micName=m=>(m&&m.d.label||'').replace(/^(Default|Communications|По умолчанию|Связь)\s*-\s*/i,'').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i,'').slice(0,40);
+function closeMics(){ clearInterval(MIC.timer); for(const m of MIC.list){ m.s.getTracks().forEach(t=>t.stop()); try{ m.g.disconnect(); }catch(e){} } MIC.list=[]; MIC.active=null; }
+async function setupMics(){
+  closeMics();
+  let probe; try{ probe=await openMic(); }catch(e){ toast('No microphone access: only the other side will be translated.'); return; }
+  const devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput');
+  probe.getTracks().forEach(t=>t.stop());
+  const comm=devs.find(d=>d.deviceId==='communications'), def=devs.find(d=>d.deviceId==='default');
+  const seen=new Set(), uniq=[];
+  for(const d of devs){ if(d.deviceId==='default'||d.deviceId==='communications') continue; const k=d.groupId+'|'+d.label; if(seen.has(k)) continue; seen.add(k); uniq.push(d); }
+  for(const d of uniq.slice(0,4)){
+    if(!ctx || !mixNode) return;
+    try{ const s=await openMic(d.deviceId); const src=ctx.createMediaStreamSource(s), g=ctx.createGain(), an=ctx.createAnalyser();
+      g.gain.value=0; an.fftSize=1024; src.connect(an); src.connect(g); g.connect(mixNode);
+      MIC.list.push({d,s,g,an,buf:new Float32Array(1024),lvl:0,score:0}); }catch(e){}
+  }
+  if(!MIC.list.length){ toast('No microphone found: only the other side will be translated.'); return; }
+  const inGroup=x=>x&&MIC.list.find(m=>m.d.groupId===x.groupId);
+  fillMicSel();
+  const chosen=MIC.manual&&MIC.list.find(m=>m.d.deviceId===MIC.manual);
+  if(chosen) setMic(chosen); else setMic(inGroup(comm) || MIC.list.find(m=>HEADSET.test(m.d.label)&&!BUILTIN.test(m.d.label)) || inGroup(def) || MIC.list[0]);
+  MIC.timer=setInterval(pickMic,200);
+}
+function setMic(m){ if(!ctx) return; for(const x of MIC.list) x.g.gain.setTargetAtTime(x===m?1:0, ctx.currentTime, 0.04); MIC.active=m; showListening(); }
+function fillMicSel(){
+  const sel=$('micSel'); sel.textContent='';
+  const a=document.createElement('option'); a.value=''; a.textContent='Auto'; sel.append(a);
+  for(const m of MIC.list){ const o=document.createElement('option'); o.value=m.d.deviceId; o.textContent=micName(m)||'Microphone'; sel.append(o); }
+  sel.value = MIC.list.some(m=>m.d.deviceId===MIC.manual) ? MIC.manual : '';
+  $('micpick').hidden=false;
+}
+$('micSel').onchange=e=>{ MIC.manual=e.target.value||null; try{ MIC.manual?localStorage.setItem('lt-mic',MIC.manual):localStorage.removeItem('lt-mic'); }catch(_){}
+  const m=MIC.manual&&MIC.list.find(x=>x.d.deviceId===MIC.manual); if(m) setMic(m); };
+function pickMic(){
+  if(MIC.list.length<2 || MIC.manual) return;
+  for(const m of MIC.list){ m.an.getFloatTimeDomainData(m.buf); let s=0; for(const v of m.buf) s+=v*v; m.lvl=Math.sqrt(s/m.buf.length); }
+  const act=MIC.active;
+  for(const m of MIC.list){ if(m===act) continue;
+    if(m.lvl>0.02 && m.lvl>act.lvl*2) m.score++; else m.score=Math.max(0,m.score-1);
+    if(m.score>=4){ MIC.list.forEach(x=>x.score=0); setMic(m); return; } }
+}
+function showListening(){ if(!S.running) return; setStatus(LID.state==='loading'?'Loading language detector…':'Listening','on'); }
+if(navigator.mediaDevices) navigator.mediaDevices.addEventListener('devicechange', ()=>{ if(S.running && mixNode) setupMics(); });
+
 /* ---------- start / stop ---------- */
 async function start(){
   if(!SR) return toast('Open this page in Google Chrome on a computer.');
@@ -283,14 +340,12 @@ async function start(){
   /* call audio (other people) + your microphone (you) mixed into one stream */
   const mix=ctx.createGain(), dest=ctx.createMediaStreamDestination(); mix.connect(dest);
   ctx.createMediaStreamSource(new MediaStream([sys])).connect(mix);
-  try{ micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}}); ctx.createMediaStreamSource(micStream).connect(mix); }
-  catch(e){ toast('No microphone access: only the other side will be translated.'); }
+  mixNode=mix; await setupMics();
   mixTrack=dest.stream.getAudioTracks()[0];
   startRing(mix);
   prepLocal();
   S.running=true; $('go').classList.add('on'); $('goTx').textContent='Stop';
-  setStatus(LID.state==='ready'?'Listening':'Loading language detector…','on');
-  loadLID();
+  loadLID(); showListening();
   recs=['ru','en'].map(l=>makeRec(l, mixTrack.clone()));
   clearInterval(liveTimer); liveTimer=setInterval(liveTick, 1200);
   render();
@@ -299,7 +354,7 @@ function stop(){
   if(!S.running && !display) return;
   S.running=false; clearInterval(liveTimer);
   recs.forEach(r=>r.stop()); recs=[];
-  [display,micStream].forEach(s=>s&&s.getTracks().forEach(t=>t.stop())); display=null; micStream=null;
+  closeMics(); $('micpick').hidden=true; display&&display.getTracks().forEach(t=>t.stop()); display=null; mixNode=null;
   try{ ctx&&ctx.close(); }catch(e){} ctx=null; mixTrack=null; ring=null;
   S.interim={ru:'',en:''};
   $('go').classList.remove('on'); $('goTx').textContent='Start'; setStatus('Stopped'); render();
