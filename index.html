@@ -38,7 +38,11 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax
 .panel h2 .arrow{color:var(--champ)}
 .text{flex:1;overflow-y:auto;padding:16px 22px 22px;font-size:19px;line-height:1.65;overflow-anchor:none}
 .text p{margin:0 0 14px}
-.text .tail{color:var(--dim)}
+.para{margin:0 0 16px}
+.para .src{font-size:15px;line-height:1.5;color:var(--ink);opacity:.42;margin-bottom:3px}
+.para .trl{color:var(--ink)}
+.para .trl .tail{color:var(--dim)}
+.para .src .tail{opacity:.8}
 .text .hint{color:var(--dim);font-size:15px}
 .panel.speaking{border-color:var(--champ);box-shadow:0 0 0 3px rgba(196,169,107,.18),0 12px 32px -16px rgba(20,33,61,.18)}
 .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:#fff;font-size:13px;padding:10px 16px;border-radius:12px;opacity:0;pointer-events:none;transition:opacity .25s;max-width:92vw;text-align:center}
@@ -92,7 +96,13 @@ function clean(s){ let out=String(s||''); for(const r of BAD) out=out.replace(r,
 /* ---------- translation (Google first, Chrome's built-in translator as fallback) ---------- */
 const local={};
 async function prepLocal(){ if(!('Translator' in self)) return; for(const a of ['ru','en']){ const b=LANGS[a].to; try{ if(await Translator.availability({sourceLanguage:a,targetLanguage:b})!=='unavailable') local[a]=Translator.create({sourceLanguage:a,targetLanguage:b}).catch(()=>null); }catch(e){} } }
+const tcache=new Map();
 async function translate(text, from){
+  const key=from+'|'+text; if(tcache.has(key)) return tcache.get(key);
+  const out=await translateRaw(text, from); if(out){ tcache.set(key,out); if(tcache.size>500) tcache.delete(tcache.keys().next().value); }
+  return out;
+}
+async function translateRaw(text, from){
   const to=LANGS[from].to;
   try{ const r=await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl='+from+'&tl='+to+'&q='+encodeURIComponent(text));
     if(r.ok){ const j=await r.json(); const out=j[0].map(x=>x[0]).join(''); if(out) return clean(out); } }catch(e){}
@@ -100,102 +110,123 @@ async function translate(text, from){
   return '';
 }
 
-/* ---------- language detection by sound (Whisper, runs in the browser, free) ----------
-   Speech recognition runs in Russian and English at the same time; for every phrase a small
-   Whisper model listens to the audio and says which language it really was. */
-const LID={state:'idle', model:null, proc:null, sot:0, ids:{}};
-async function loadLID(){
-  if(LID.state!=='idle') return; LID.state='loading';
-  try{
-    const m=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js');
-    m.env.allowLocalModels=false;
-    const id='onnx-community/whisper-tiny';
-    LID.proc=await m.AutoProcessor.from_pretrained(id);
-    let model=null;
-    if(navigator.gpu){ try{ model=await m.WhisperForConditionalGeneration.from_pretrained(id,{device:'webgpu',dtype:'fp32'}); }catch(e){ model=null; } }
-    if(!model) model=await m.WhisperForConditionalGeneration.from_pretrained(id,{device:'wasm',dtype:'q8'});
-    const gc=model.generation_config;
-    LID.model=model; LID.Tensor=m.Tensor; LID.sot=gc.decoder_start_token_id;
-    LID.ids={en:gc.lang_to_id['<|en|>'], ru:gc.lang_to_id['<|ru|>']};
-    LID.state='ready';
-  }catch(e){ console.warn('Language detector unavailable', e); LID.state='failed'; }
-  if(S.running) showListening();
+/* ---------- language detection by sound (Whisper, free, runs in a background worker) ----------
+   Speech recognition runs in Russian and English at the same time; a small Whisper model listens
+   to the audio and says which language it really was. It runs in a separate worker thread so the
+   page never freezes, and it is downloaded as soon as the page opens. */
+const LID={state:'idle', worker:null, busy:false, wait:new Map(), seq:0};
+const WORKER_SRC=`
+import * as m from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js';
+m.env.allowLocalModels=false;
+let proc, model, ids, sot;
+async function run(x){
+  const {input_features}=await proc(x);
+  const out=await model({input_features, decoder_input_ids:new m.Tensor('int64', BigInt64Array.from([BigInt(sot)]), [1,1])});
+  const d=out.logits.data, V=out.logits.dims.at(-1), b=d.length-V;
+  return {en:d[b+ids.en], ru:d[b+ids.ru]};
 }
-let lidBusy=Promise.resolve();
-function detect(samples){
-  if(LID.state!=='ready' || !samples || samples.length<16000*0.6) return Promise.resolve(null);
-  const job=lidBusy.then(async()=>{
-    try{
-      const {input_features}=await LID.proc(samples);
-      const dec=new LID.Tensor('int64', BigInt64Array.from([BigInt(LID.sot)]), [1,1]);
-      const out=await LID.model({input_features, decoder_input_ids:dec});
-      const d=out.logits.data, V=out.logits.dims.at(-1), base=d.length-V;
-      const en=d[base+LID.ids.en], ru=d[base+LID.ids.ru]+1.0; /* tiny Whisper leans to English; small correction */
-      return {lang: ru>en?'ru':'en', margin:Math.abs(ru-en)};
-    }catch(e){ console.warn(e); return null; }
+async function load(){
+  const id='onnx-community/whisper-tiny';
+  proc=await m.AutoProcessor.from_pretrained(id);
+  model=await m.WhisperForConditionalGeneration.from_pretrained(id,{device:'wasm',dtype:'q8'}); /* small (~40 MB) quantized model */
+  const gc=model.generation_config; sot=gc.decoder_start_token_id;
+  ids={en:gc.lang_to_id['<|en|>'], ru:gc.lang_to_id['<|ru|>']};
+  await run(new Float32Array(16000));            /* warm-up so the first real phrase is fast */
+  postMessage({type:'ready'});
+}
+onmessage=async e=>{ const {id,x}=e.data; try{ postMessage({type:'result', id, ...(await run(x))}); }catch(err){ postMessage({type:'result', id, error:String(err)}); } };
+load().catch(err=>postMessage({type:'failed', error:String(err)}));
+`;
+function loadLID(){
+  if(LID.state!=='idle') return; LID.state='loading'; idleStatus();
+  try{
+    LID.worker=new Worker(URL.createObjectURL(new Blob([WORKER_SRC],{type:'text/javascript'})),{type:'module'});
+    LID.worker.onmessage=e=>{ const d=e.data;
+      if(d.type==='ready'){ LID.state='ready'; idleStatus(); }
+      else if(d.type==='failed'){ console.warn('Language detector unavailable', d.error); LID.state='failed'; idleStatus(); }
+      else if(d.type==='result'){ LID.busy=false; const f=LID.wait.get(d.id); LID.wait.delete(d.id); f && f(d.error?null:d); }
+    };
+    LID.worker.onerror=e=>{ console.warn('Language detector unavailable', e.message); LID.state='failed'; LID.busy=false; for(const f of LID.wait.values()) f(null); LID.wait.clear(); idleStatus(); };
+  }catch(e){ LID.state='failed'; idleStatus(); }
+}
+/* one detection at a time; a live check is skipped when the worker is busy, so nothing piles up */
+function detect(x, urgent){
+  if(LID.state!=='ready' || !x || x.length<16000*0.6) return Promise.resolve(null);
+  if(LID.busy && !urgent) return Promise.resolve(null);
+  return new Promise(res=>{
+    const id=++LID.seq;
+    const t=setTimeout(()=>{ if(LID.wait.has(id)){ LID.wait.delete(id); res(null); } }, 4000);
+    LID.wait.set(id, r=>{ clearTimeout(t); if(!r) return res(null); const ru=r.ru+1.0; /* tiny Whisper leans to English: small correction */ res({lang:ru>r.en?'ru':'en', margin:Math.abs(ru-r.en)}); });
+    LID.busy=true; LID.worker.postMessage({id, x}, [x.buffer]);
   });
-  lidBusy=job.catch(()=>{});
-  return job;
 }
 
-/* ---------- audio ring buffer (last 15 s of the mixed call audio) for the detector ---------- */
-let ring=null, ringPos=0, ringRate=48000, ringFilled=0;
-function startRing(src){
-  ringRate=ctx.sampleRate; ring=new Float32Array(ringRate*15); ringPos=0; ringFilled=0;
-  const sp=ctx.createScriptProcessor(4096,1,1), mute=ctx.createGain(); mute.gain.value=0;
-  sp.onaudioprocess=e=>{ const x=e.inputBuffer.getChannelData(0); for(let i=0;i<x.length;i++){ ring[ringPos]=x[i]; ringPos=(ringPos+1)%ring.length; } ringFilled=Math.min(ring.length, ringFilled+x.length); };
-  src.connect(sp); sp.connect(mute); mute.connect(ctx.destination);
+/* ---------- audio ring buffer: last 15 s of call audio at 16 kHz, collected off the main thread ---------- */
+const RING_RATE=16000; let ring=null, ringPos=0, ringFilled=0, ringNode=null;
+const WORKLET_SRC=`class Tap extends AudioWorkletProcessor{
+  constructor(o){ super(); this.r=o.processorOptions.ratio; this.acc=0; this.n=0; this.out=new Float32Array(1600); this.k=0; }
+  process(inp){ const ch=inp[0]&&inp[0][0]; if(!ch) return true;
+    for(let i=0;i<ch.length;i++){ this.acc+=ch[i]; this.n++; if(this.n>=this.r){ this.out[this.k++]=this.acc/this.n; this.acc=0; this.n-=this.r; if(this.k===this.out.length){ this.port.postMessage(this.out.slice(0)); this.k=0; } } }
+    return true; } }
+registerProcessor('tap', Tap);`;
+async function startRing(src){
+  ring=new Float32Array(RING_RATE*15); ringPos=0; ringFilled=0;
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET_SRC],{type:'text/javascript'})));
+  ringNode=new AudioWorkletNode(ctx,'tap',{processorOptions:{ratio:ctx.sampleRate/RING_RATE}});
+  ringNode.port.onmessage=e=>{ const x=e.data; for(let i=0;i<x.length;i++){ ring[ringPos]=x[i]; ringPos=(ringPos+1)%ring.length; } ringFilled=Math.min(ring.length, ringFilled+x.length); };
+  const mute=ctx.createGain(); mute.gain.value=0; src.connect(ringNode); ringNode.connect(mute); mute.connect(ctx.destination);
 }
 function lastAudio(seconds){
   if(!ring) return null;
-  const n=Math.min(ringFilled, Math.floor(Math.min(seconds,14)*ringRate)); if(n<=0) return null;
-  const ratio=ringRate/16000, m=Math.floor(n/ratio), out=new Float32Array(m);
-  const start=(ringPos-n+ring.length)%ring.length;
-  for(let i=0;i<m;i++){ let s=0; const a=Math.floor(i*ratio), b=Math.floor((i+1)*ratio); for(let j=a;j<b;j++) s+=ring[(start+j)%ring.length]; out[i]=s/Math.max(1,b-a); }
+  const n=Math.min(ringFilled, Math.floor(Math.min(seconds,14)*RING_RATE)); if(n<=0) return null;
+  const out=new Float32Array(n), start=(ringPos-n+ring.length)%ring.length, first=Math.min(n, ring.length-start);
+  out.set(ring.subarray(start, start+first)); if(first<n) out.set(ring.subarray(0, n-first), first);
   return out;
 }
 
 /* ---------- live detection while someone is speaking ---------- */
-let liveTimer=null;
+/* runs again as soon as the previous check is done, so a switch of language is noticed within about a second */
+let liveTimer=null; const LIVE={lang:null, at:0, margin:0};
 function liveTick(){
-  if(!S.running) return;
-  const talking = S.interim.ru || S.interim.en;
-  if(talking && LID.state==='ready'){
-    detect(lastAudio(3)).then(r=>{ if(r && r.margin>1 && r.lang!==S.cur){ S.cur=r.lang; render(); } });
-  }
+  if(!S.running || LID.busy || !(S.interim.ru || S.interim.en)) return;
+  const began=Math.min(...['ru','en'].map(l=>S.start[l]||Infinity));
+  const secs=Math.min(3, Math.max(1, (Date.now()-began)/1000+0.3));
+  detect(lastAudio(secs)).then(r=>{ if(!r) return; LIVE.lang=r.lang; LIVE.at=Date.now(); LIVE.margin=r.margin;
+    if(r.margin>1 && r.lang!==S.cur){ S.cur=r.lang; render(); if(S.interim[r.lang]) liveTranslate(); } });
 }
 
-/* ---------- phrase decisions ---------- */
+/* ---------- phrase decisions: show the phrase at once, correct its language if the detector disagrees ---------- */
 let pending=[], pendT=null, lastWin={lang:null,at:0};
 function onFinal(lang, text, conf){
   const now=Date.now();
   if(lastWin.lang && lang!==lastWin.lang && now-lastWin.at<2500) return; // the other engine's version of a phrase already decided
   pending.push({lang,text,conf,t:now,start:S.start[lang]||now});
-  clearTimeout(pendT); pendT=setTimeout(resolve, 900);
+  clearTimeout(pendT); pendT=setTimeout(resolve, 600);
 }
-async function resolve(){
+function resolve(){
   const batch=pending; pending=[]; if(!batch.length) return;
   const by={}; for(const p of batch){ (by[p.lang] ||= {text:[],conf:0,n:0}); by[p.lang].text.push(p.text); by[p.lang].conf+=p.conf; by[p.lang].n++; }
-  const startAt=Math.min(...batch.map(p=>p.start));
-  const secs=(Date.now()-startAt)/1000+0.4;
-  let win=null;
-  const r=await detect(lastAudio(Math.max(1.5,secs)));
-  if(r && r.margin>0.75) win=r.lang;
-  if(!win || !by[win]){
-    /* detector unsure or only one engine heard it: keep the version the engine is more confident about */
-    let best=-1; for(const l of Object.keys(by)){ const sc=by[l].conf/by[l].n+(l===S.cur?0.08:0); if(sc>best){ best=sc; win=l; } }
-  }
+  const secs=(Date.now()-Math.min(...batch.map(p=>p.start)))/1000+0.4;
+  /* first guess: what the live detector heard during this phrase, else the engine that is more confident */
+  const began=Math.min(...batch.map(p=>p.start));
+  let win = (LIVE.at>began && LIVE.margin>1 && by[LIVE.lang]) ? LIVE.lang : null;
+  if(!win){ let best=-1; for(const l of Object.keys(by)){ const sc=by[l].conf/by[l].n; if(sc>best){ best=sc; win=l; } } }
   S.cur=win; lastWin={lang:win, at:Date.now()};
   S.interim.ru=''; S.interim.en=''; S.start.ru=0; S.start.en=0;
-  addLine(win, by[win].text.join(' '));
+  const line=addLine(win, by[win].text.join(' '));
+  const other=Object.keys(by).find(l=>l!==win);
+  if(other){ detect(lastAudio(Math.max(1.5,secs)), true).then(r=>{
+    if(r && r.margin>0.75 && r.lang===other){ S.cur=other; lastWin={lang:other, at:Date.now()}; relabel(line, other, by[other].text.join(' ')); }
+  }); }
 }
+async function relabel(l, lang, text){ l.lang=lang; l.orig=clean(text); l.tr=''; render(); l.tr=await translate(l.orig, lang); render(); refine(lang); }
 
-async function addLine(lang, text){
+function addLine(lang, text){
   const src=clean(text);
   const l={lang, orig:src, tr:S.liveTr[lang]||'', t:Date.now()};
   S.liveTr[lang]=''; S.lines.push(l); render();
-  l.tr=await translate(src, lang); render();
-  refine(lang);
+  translate(src, lang).then(tr=>{ if(l.orig===src){ l.tr=tr; render(); refine(lang); } });
+  return l;
 }
 /* paragraphs: phrases in one language without long pauses; the whole paragraph is re-translated so sentences keep their context */
 function paragraphs(lang){
@@ -231,18 +262,29 @@ function renderPanel(lang){
   const ps=paragraphs(lang).slice(-80);
   const live = S.running && S.cur===lang && S.interim[lang];
   if(!ps.length && !live){ const h=document.createElement('p'); h.className='hint'; h.textContent=LANGS[lang].hint; frag.append(h); }
+  /* each paragraph: the original (semi-transparent) and the translation under it */
+  const para=(orig, tr, liveOrig, liveTr)=>{
+    const el=document.createElement('div'); el.className='para';
+    const o=document.createElement('div'); o.className='src'; o.textContent=orig;
+    const t=document.createElement('div'); t.className='trl'; t.textContent=tr;
+    if(liveOrig!=null){ const a=document.createElement('span'); a.className='tail'; a.textContent=(orig?' ':'')+liveOrig; o.append(a);
+      const b=document.createElement('span'); b.className='tail'; b.textContent=(tr?' ':'')+(liveTr||'…'); t.append(b); }
+    el.append(o,t); return el;
+  };
+  const glue=!!live && ps.length && Date.now()-ps[ps.length-1].end<8000;
   ps.forEach((p,i)=>{
-    const el=document.createElement('p'); const bt=S.btr[p.key];
-    el.textContent=(bt?[bt.tr, ...p.items.slice(bt.n).map(l=>l.tr||'…')]:p.items.map(l=>l.tr||'…')).join(' ');
-    if(live && i===ps.length-1 && Date.now()-p.end<8000){ const t=document.createElement('span'); t.className='tail'; t.textContent=' '+(S.liveTr[lang]||'…'); el.append(t); }
-    frag.append(el);
+    const bt=S.btr[p.key];
+    const tr=(bt?[bt.tr, ...p.items.slice(bt.n).map(l=>l.tr||'…')]:p.items.map(l=>l.tr||'…')).join(' ');
+    const orig=p.items.map(l=>l.orig).join(' ');
+    frag.append(glue && i===ps.length-1 ? para(orig, tr, S.interim[lang], S.liveTr[lang]) : para(orig, tr));
   });
-  if(live && !(ps.length && Date.now()-ps[ps.length-1].end<8000)){ const el=document.createElement('p'); const t=document.createElement('span'); t.className='tail'; t.textContent=S.liveTr[lang]||'…'; el.append(t); frag.append(el); }
+  if(live && !glue) frag.append(para('', '', S.interim[lang], S.liveTr[lang]));
   box.replaceChildren(frag);
   box.scrollTop = stick ? box.scrollHeight : top0;
   $('p-'+lang).classList.toggle('speaking', !!live);
 }
-function render(){ renderPanel('ru'); renderPanel('en'); }
+/* redraw at most ~16 times a second, however often results arrive */
+let rq=0; function render(){ if(rq) return; rq=setTimeout(()=>{ rq=0; renderPanel('ru'); renderPanel('en'); }, 60); }
 
 /* ---------- speech recognizers (Russian and English listen to the same audio) ---------- */
 function makeRec(lang, track){
@@ -280,7 +322,7 @@ const MIC={list:[], active:null, timer:null, manual:null};
 try{ MIC.manual=localStorage.getItem('lt-mic')||null; }catch(e){}
 const HEADSET=/headset|headphone|hands-?free|airpods|buds|bluetooth|usb|jabra|plantronics|poly|logi|sennheiser|bose|sony|epos|hyperx|razer|steelseries|corsair|yeti|rode|shure|гарнитур|наушник/i;
 const BUILTIN=/array|internal|built-?in|встро|smart sound|macbook/i;
-const openMic=id=>navigator.mediaDevices.getUserMedia({audio:{deviceId:id?{exact:id}:undefined, echoCancellation:true, noiseSuppression:true, autoGainControl:true}});
+const openMic=id=>navigator.mediaDevices.getUserMedia({audio:{deviceId:id?{exact:id}:undefined, echoCancellation:true, noiseSuppression:true, autoGainControl:false}});
 const micName=m=>(m&&m.d.label||'').replace(/^(Default|Communications|По умолчанию|Связь)\s*-\s*/i,'').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i,'').slice(0,40);
 function closeMics(){ clearInterval(MIC.timer); for(const m of MIC.list){ m.s.getTracks().forEach(t=>t.stop()); try{ m.g.disconnect(); }catch(e){} } MIC.list=[]; MIC.active=null; }
 async function setupMics(){
@@ -291,7 +333,7 @@ async function setupMics(){
   const comm=devs.find(d=>d.deviceId==='communications'), def=devs.find(d=>d.deviceId==='default');
   const seen=new Set(), uniq=[];
   for(const d of devs){ if(d.deviceId==='default'||d.deviceId==='communications') continue; const k=d.groupId+'|'+d.label; if(seen.has(k)) continue; seen.add(k); uniq.push(d); }
-  for(const d of uniq.slice(0,4)){
+  for(const d of uniq.slice(0,3)){
     if(!ctx || !mixNode) return;
     try{ const s=await openMic(d.deviceId); const src=ctx.createMediaStreamSource(s), g=ctx.createGain(), an=ctx.createAnalyser();
       g.gain.value=0; an.fftSize=1024; src.connect(an); src.connect(g); g.connect(mixNode);
@@ -322,7 +364,8 @@ function pickMic(){
     if(m.lvl>0.02 && m.lvl>act.lvl*2) m.score++; else m.score=Math.max(0,m.score-1);
     if(m.score>=4){ MIC.list.forEach(x=>x.score=0); setMic(m); return; } }
 }
-function showListening(){ if(!S.running) return; setStatus(LID.state==='loading'?'Loading language detector…':'Listening','on'); }
+function showListening(){ if(!S.running) return idleStatus(); setStatus(LID.state==='loading'?'Listening · language detector loading…':'Listening','on'); }
+function idleStatus(){ if(S.running) return showListening(); if(!SR) return setStatus('Open in Google Chrome','err'); setStatus(LID.state==='loading'?'Preparing…':'Ready'); }
 if(navigator.mediaDevices) navigator.mediaDevices.addEventListener('devicechange', ()=>{ if(S.running && mixNode) setupMics(); });
 
 /* ---------- start / stop ---------- */
@@ -342,12 +385,12 @@ async function start(){
   ctx.createMediaStreamSource(new MediaStream([sys])).connect(mix);
   mixNode=mix; await setupMics();
   mixTrack=dest.stream.getAudioTracks()[0];
-  startRing(mix);
+  try{ await startRing(mix); }catch(e){ console.warn('audio tap unavailable', e); }
   prepLocal();
   S.running=true; $('go').classList.add('on'); $('goTx').textContent='Stop';
-  loadLID(); showListening();
+  showListening();
   recs=['ru','en'].map(l=>makeRec(l, mixTrack.clone()));
-  clearInterval(liveTimer); liveTimer=setInterval(liveTick, 1200);
+  clearInterval(liveTimer); liveTimer=setInterval(liveTick, 250);
   render();
 }
 function stop(){
@@ -355,14 +398,16 @@ function stop(){
   S.running=false; clearInterval(liveTimer);
   recs.forEach(r=>r.stop()); recs=[];
   closeMics(); $('micpick').hidden=true; display&&display.getTracks().forEach(t=>t.stop()); display=null; mixNode=null;
-  try{ ctx&&ctx.close(); }catch(e){} ctx=null; mixTrack=null; ring=null;
+  try{ ctx&&ctx.close(); }catch(e){} ctx=null; mixTrack=null; ring=null; ringNode=null;
   S.interim={ru:'',en:''};
   $('go').classList.remove('on'); $('goTx').textContent='Start'; setStatus('Stopped'); render();
 }
 function fail(msg){ stop(); setStatus('Error','err'); toast(msg); }
 $('go').onclick=()=> S.running ? stop() : start();
-if(!SR) setStatus('Open in Google Chrome','err');
+idleStatus();
 render();
+/* download the language detector right away, so it is ready before the call starts */
+if(SR) setTimeout(loadLID, 300);
 }
 </script>
 </body>
