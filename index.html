@@ -21,6 +21,7 @@ button{font:inherit;cursor:pointer}
 .sp{flex:1}
 .micpick{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--ink2)}
 .micpick[hidden]{display:none}
+.micpick .lvl{width:9px;height:9px;border-radius:50%;background:var(--ok);opacity:.25;transition:opacity .1s}
 .micpick select{font:inherit;font-weight:700;color:var(--ink);border:1px solid var(--line);background:var(--card);border-radius:99px;height:34px;padding:0 10px;max-width:230px;cursor:pointer}
 .status{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--ink2);white-space:nowrap}
 .status .dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
@@ -55,7 +56,7 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax
 <header class="top">
   <h1 class="brand">Live <i>Translator</i></h1>
   <span class="sp"></span>
-  <label class="micpick" id="micpick" hidden>Mic <select id="micSel" title="Microphone for your voice"></select></label>
+  <label class="micpick" id="micpick" hidden><span class="lvl" id="micLvl" title="Lights up when your voice is heard"></span>Mic <select id="micSel" title="Microphone for your voice"></select></label>
   <span class="status" id="status"><span class="dot"></span><span id="statusTx">Ready</span></span>
   <button class="go" id="go"><span class="ic"></span><span id="goTx">Start</span></button>
 </header>
@@ -133,6 +134,12 @@ async function load(){
   ids={en:gc.lang_to_id['<|en|>'], ru:gc.lang_to_id['<|ru|>']};
   await run(new Float32Array(16000));            /* warm-up so the first real phrase is fast */
   postMessage({type:'ready'});
+  /* then, in the background, move to the graphics card (10-20x faster) if the computer has one */
+  if(self.navigator.gpu){ try{
+    const g=await m.WhisperForConditionalGeneration.from_pretrained(id,{device:'webgpu',dtype:'fp16'});
+    const prev=model; model=g; const t=await run(new Float32Array(16000));
+    if(!(isFinite(t.en)&&isFinite(t.ru))) model=prev; else postMessage({type:'gpu'});
+  }catch(e){} }
 }
 onmessage=async e=>{ const {id,x}=e.data; try{ postMessage({type:'result', id, ...(await run(x))}); }catch(err){ postMessage({type:'result', id, error:String(err)}); } };
 load().catch(err=>postMessage({type:'failed', error:String(err)}));
@@ -156,7 +163,7 @@ function detect(x, urgent){
   return new Promise(res=>{
     const id=++LID.seq;
     const t=setTimeout(()=>{ if(LID.wait.has(id)){ LID.wait.delete(id); res(null); } }, 4000);
-    LID.wait.set(id, r=>{ clearTimeout(t); if(!r) return res(null); const ru=r.ru+1.5; /* tiny Whisper leans to English: correction */ const lang=ru>r.en?'ru':'en'; res({lang, margin:Math.abs(ru-r.en), sure:Math.abs(ru-r.en)>(lang==='ru'?0.5:1.5)}); });
+    LID.wait.set(id, r=>{ clearTimeout(t); if(!r) return res(null); const lang=r.ru>r.en?'ru':'en'; res({lang, margin:Math.abs(r.ru-r.en), sure:Math.abs(r.ru-r.en)>1}); /* natural speech gives a gap of 5-10 */ });
     LID.busy=true; LID.worker.postMessage({id, x}, [x.buffer]);
   });
 }
@@ -325,6 +332,7 @@ const MIC={list:[], active:null, timer:null, manual:null};
 try{ MIC.manual=localStorage.getItem('lt-mic')||null; }catch(e){}
 const HEADSET=/headset|headphone|hands-?free|airpods|buds|bluetooth|usb|jabra|plantronics|poly|logi|sennheiser|bose|sony|epos|hyperx|razer|steelseries|corsair|yeti|rode|shure|гарнитур|наушник/i;
 const BUILTIN=/array|internal|built-?in|встро|smart sound|macbook/i;
+const VIRTUAL=/stereo mix|стерео ?микшер|what u hear|loopback|virtual|cable|voicemeeter|vb-audio|zoom|teams|krisp|nvidia broadcast|obs|droidcam|iriun/i;
 const openMic=id=>navigator.mediaDevices.getUserMedia({audio:{deviceId:id?{exact:id}:undefined, echoCancellation:true, noiseSuppression:true, autoGainControl:false}});
 const micName=m=>(m&&m.d.label||'').replace(/^(Default|Communications|По умолчанию|Связь)\s*-\s*/i,'').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i,'').slice(0,40);
 function closeMics(){ clearInterval(MIC.timer); for(const m of MIC.list){ m.s.getTracks().forEach(t=>t.stop()); try{ m.g.disconnect(); }catch(e){} } MIC.list=[]; MIC.active=null; }
@@ -336,7 +344,8 @@ async function setupMics(){
   const comm=devs.find(d=>d.deviceId==='communications'), def=devs.find(d=>d.deviceId==='default');
   const seen=new Set(), uniq=[];
   for(const d of devs){ if(d.deviceId==='default'||d.deviceId==='communications') continue; const k=d.groupId+'|'+d.label; if(seen.has(k)) continue; seen.add(k); uniq.push(d); }
-  for(const d of uniq.slice(0,3)){
+  const real=uniq.filter(d=>!VIRTUAL.test(d.label)), use=(real.length?real:uniq).slice(0,4);
+  for(const d of use){
     if(!ctx || !mixNode) return;
     try{ const s=await openMic(d.deviceId); const src=ctx.createMediaStreamSource(s), g=ctx.createGain(), an=ctx.createAnalyser();
       g.gain.value=0; an.fftSize=1024; src.connect(an); src.connect(g); g.connect(mixNode);
@@ -347,7 +356,7 @@ async function setupMics(){
   fillMicSel();
   const chosen=MIC.manual&&MIC.list.find(m=>m.d.deviceId===MIC.manual);
   if(chosen) setMic(chosen); else setMic(inGroup(comm) || MIC.list.find(m=>HEADSET.test(m.d.label)&&!BUILTIN.test(m.d.label)) || inGroup(def) || MIC.list[0]);
-  MIC.timer=setInterval(pickMic,200);
+  MIC.timer=setInterval(()=>{ pickMic(); micDot(); },150);
 }
 function setMic(m){ if(!ctx) return; for(const x of MIC.list) x.g.gain.setTargetAtTime(x===m?1:0, ctx.currentTime, 0.04); MIC.active=m; showListening(); }
 function fillMicSel(){
@@ -364,9 +373,12 @@ function pickMic(){
   for(const m of MIC.list){ m.an.getFloatTimeDomainData(m.buf); let s=0; for(const v of m.buf) s+=v*v; m.lvl=Math.sqrt(s/m.buf.length); }
   const act=MIC.active;
   for(const m of MIC.list){ if(m===act) continue;
-    if(m.lvl>0.02 && m.lvl>act.lvl*2) m.score++; else m.score=Math.max(0,m.score-1);
+    if(m.lvl>0.008 && (m.lvl>act.lvl*2 || act.lvl<0.002)) m.score++; else m.score=Math.max(0,m.score-1);
     if(m.score>=4){ MIC.list.forEach(x=>x.score=0); setMic(m); return; } }
 }
+/* small level dot next to the microphone list: shows your voice is heard */
+function micDot(){ const a=MIC.active, dot=$('micLvl'); if(!dot) return; if(!a){ dot.style.opacity=.25; return; }
+  a.an.getFloatTimeDomainData(a.buf); let s=0; for(const v of a.buf) s+=v*v; const l=Math.sqrt(s/a.buf.length); dot.style.opacity=(0.25+Math.min(1,l*25)*0.75).toFixed(2); }
 function showListening(){ if(!S.running) return idleStatus(); setStatus(LID.state==='loading'?'Listening · language detector loading…':'Listening','on'); }
 function idleStatus(){ if(S.running) return showListening(); if(!SR) return setStatus('Open in Google Chrome','err'); setStatus(LID.state==='loading'?'Preparing…':'Ready'); }
 if(navigator.mediaDevices) navigator.mediaDevices.addEventListener('devicechange', ()=>{ if(S.running && mixNode) setupMics(); });
