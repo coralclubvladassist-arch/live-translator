@@ -156,7 +156,7 @@ function detect(x, urgent){
   return new Promise(res=>{
     const id=++LID.seq;
     const t=setTimeout(()=>{ if(LID.wait.has(id)){ LID.wait.delete(id); res(null); } }, 4000);
-    LID.wait.set(id, r=>{ clearTimeout(t); if(!r) return res(null); const ru=r.ru+1.0; /* tiny Whisper leans to English: small correction */ res({lang:ru>r.en?'ru':'en', margin:Math.abs(ru-r.en)}); });
+    LID.wait.set(id, r=>{ clearTimeout(t); if(!r) return res(null); const ru=r.ru+1.5; /* tiny Whisper leans to English: correction */ const lang=ru>r.en?'ru':'en'; res({lang, margin:Math.abs(ru-r.en), sure:Math.abs(ru-r.en)>(lang==='ru'?0.5:1.5)}); });
     LID.busy=true; LID.worker.postMessage({id, x}, [x.buffer]);
   });
 }
@@ -186,20 +186,21 @@ function lastAudio(seconds){
 
 /* ---------- live detection while someone is speaking ---------- */
 /* runs again as soon as the previous check is done, so a switch of language is noticed within about a second */
-let liveTimer=null; const LIVE={lang:null, at:0, margin:0};
+let liveTimer=null; const LIVE={lang:null, at:0, sure:false};
 function liveTick(){
   if(!S.running || LID.busy || !(S.interim.ru || S.interim.en)) return;
   const began=Math.min(...['ru','en'].map(l=>S.start[l]||Infinity));
-  const secs=Math.min(3, Math.max(1, (Date.now()-began)/1000+0.3));
-  detect(lastAudio(secs)).then(r=>{ if(!r) return; LIVE.lang=r.lang; LIVE.at=Date.now(); LIVE.margin=r.margin;
-    if(r.margin>1 && r.lang!==S.cur){ S.cur=r.lang; render(); if(S.interim[r.lang]) liveTranslate(); } });
+  const secs=Math.min(3, Math.max(0.8, (Date.now()-began)/1000+0.3));
+  detect(lastAudio(secs)).then(r=>{ if(!r) return; LIVE.lang=r.lang; LIVE.at=Date.now(); LIVE.sure=r.sure;
+    if(r.sure && r.lang!==S.cur){ S.cur=r.lang; render(); if(S.interim[r.lang]) liveTranslate(); } });
 }
 
 /* ---------- phrase decisions: show the phrase at once, correct its language if the detector disagrees ---------- */
 let pending=[], pendT=null, lastWin={lang:null,at:0};
 function onFinal(lang, text, conf){
   const now=Date.now();
-  if(lastWin.lang && lang!==lastWin.lang && now-lastWin.at<2500) return; // the other engine's version of a phrase already decided
+  /* drop only the other engine's late copy of the phrase just decided (it arrives within ~1 s); a real reply in the other language is kept */
+  if(lastWin.lang && lang!==lastWin.lang && now-lastWin.at<1200) return;
   pending.push({lang,text,conf,t:now,start:S.start[lang]||now});
   clearTimeout(pendT); pendT=setTimeout(resolve, 600);
 }
@@ -209,14 +210,14 @@ function resolve(){
   const secs=(Date.now()-Math.min(...batch.map(p=>p.start)))/1000+0.4;
   /* first guess: what the live detector heard during this phrase, else the engine that is more confident */
   const began=Math.min(...batch.map(p=>p.start));
-  let win = (LIVE.at>began && LIVE.margin>1 && by[LIVE.lang]) ? LIVE.lang : null;
+  let win = (LIVE.at>began && LIVE.sure && by[LIVE.lang]) ? LIVE.lang : null;
   if(!win){ let best=-1; for(const l of Object.keys(by)){ const sc=by[l].conf/by[l].n; if(sc>best){ best=sc; win=l; } } }
   S.cur=win; lastWin={lang:win, at:Date.now()};
   S.interim.ru=''; S.interim.en=''; S.start.ru=0; S.start.en=0;
   const line=addLine(win, by[win].text.join(' '));
   const other=Object.keys(by).find(l=>l!==win);
   if(other){ detect(lastAudio(Math.max(1.5,secs)), true).then(r=>{
-    if(r && r.margin>0.75 && r.lang===other){ S.cur=other; lastWin={lang:other, at:Date.now()}; relabel(line, other, by[other].text.join(' ')); }
+    if(r && r.sure && r.lang===other){ S.cur=other; lastWin={lang:other, at:Date.now()}; relabel(line, other, by[other].text.join(' ')); }
   }); }
 }
 async function relabel(l, lang, text){ l.lang=lang; l.orig=clean(text); l.tr=''; render(); l.tr=await translate(l.orig, lang); render(); refine(lang); }
@@ -300,6 +301,8 @@ function makeRec(lang, track){
       interim=interim.trim();
       if(interim && !S.interim[lang]) S.start[lang]=Date.now();
       S.interim[lang]=interim; R.fast=0;
+      /* the other engine hears nothing: this one is the language being spoken */
+      if(interim && lang!==S.cur && !S.interim[S.cur]) S.cur=lang;
       if(lang===S.cur){ render(); if(interim) liveTranslate(); }
     };
     rec.onerror=e=>{ R.err=e.error; if(e.error==='not-allowed'||e.error==='service-not-allowed'){ R.alive=false; fail('Chrome blocked speech recognition ('+e.error+'). Update Chrome and try again.'); } };
