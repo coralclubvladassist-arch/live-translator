@@ -285,9 +285,11 @@ function addRow(lang, text, draft){
 }
 function removeRows(lang, rows){ const set=new Set(rows); ROWS[lang]=ROWS[lang].filter(r=>{ if(set.has(r)){ r.el && r.el.remove(); return false; } return true; }); render(); }
 /* while someone speaks: once the language is confirmed, settled words are written as rows */
-let lastInterim={ru:'',en:''}, lastChange={ru:0,en:0};
+let lastInterim={ru:'',en:''}, lastChange={ru:0,en:0}; const LIVE_ROWS=false;
 function chunkTick(){
-  if(!S.running) return;
+  /* switched off: a phrase is written only after the detector has confirmed its language for the whole phrase,
+     otherwise look-alike nonsense from the other language could slip in */
+  if(!S.running || !LIVE_ROWS) return;
   const lang=S.cur, x=S.interim[lang]; if(!x) return;
   const confirmed = LID.state!=='ready' || (LIVE.sure && LIVE.lang===lang && LIVE.at>=(S.start[lang]||0));
   if(!confirmed) return;
@@ -359,7 +361,9 @@ function follow(lang){
 function renderPanel(lang){
   const v=panelParts(lang);
   for(const r of ROWS[lang]) if(!r.el){ r.lang=lang; v.rows.append(rowEl(r)); }
-  const x = S.running && S.cur===lang ? S.interim[lang] : '';
+  /* the words being spoken are shown (faint, at the bottom) only once their language is confirmed */
+  const ok = LID.state!=='ready' || (LIVE.sure && LIVE.lang===lang && LIVE.at>=(S.start[lang]||0));
+  const x = S.running && S.cur===lang && ok ? S.interim[lang] : '';
   const tail = x ? words(x).slice(DRAFT[lang].used).join(' ') : '';
   v.live.style.display = tail ? '' : 'none';
   if(tail && v.live.firstChild.textContent!==tail) v.live.firstChild.textContent=tail;
