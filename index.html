@@ -40,14 +40,13 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax
 .text{flex:1;overflow-y:auto;padding:16px 22px 22px;font-size:19px;line-height:1.65;overflow-anchor:none}
 .text p{margin:0 0 14px}
 .text{container-type:inline-size;position:relative}
-.row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:18px;margin:0 0 6px}
-.row.gap{margin-top:18px}
-.row .src{font-size:15px;line-height:1.75;color:var(--ink);opacity:.42;padding-top:2px}
+.row{margin:0 0 12px}
+.row.gap{margin-top:22px}
+.row .src{font-size:15px;line-height:1.5;color:var(--ink);opacity:.42;margin-bottom:1px}
 .row .trl{color:var(--ink)}
 .row .trl.wait{color:var(--dim)}
 .row.live .src{opacity:.3}
 .pad{height:36vh}
-@container(max-width:460px){.row{grid-template-columns:minmax(0,1fr);gap:0;margin-bottom:10px}}
 .text .hint{color:var(--dim);font-size:15px}
 .panel.speaking{border-color:var(--champ);box-shadow:0 0 0 3px rgba(196,169,107,.18),0 12px 32px -16px rgba(20,33,61,.18)}
 .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:#fff;font-size:13px;padding:10px 16px;border-radius:12px;opacity:0;pointer-events:none;transition:opacity .25s;max-width:92vw;text-align:center}
@@ -218,13 +217,15 @@ function liveTick(){
    gives look-alike nonsense in its own language. The detector listens to the audio of the phrase and keeps
    only the version in the language really spoken; the nonsense version is thrown away. */
 let pending=[], pendT=null, lastWin={lang:null,at:0}, deciding=false, awaiting=null;
-function onFinal(lang, text, conf){
+function onFinal(lang, text, conf, more){
   const now=Date.now();
   /* the other engine's copy of the phrase just decided arrives within ~1.5 s: drop it */
   if(lastWin.lang && lang!==lastWin.lang && now-lastWin.at<1500) return;
   /* waiting for the right-language version of a phrase: here it is */
   if(awaiting && lang===awaiting.lang){ const w=awaiting; awaiting=null; clearTimeout(w.timer); const d=DRAFT[lang]; DRAFT[lang]=newDraft(); commit(lang, text, d); return; }
   const draft=DRAFT[lang]; DRAFT[lang]=newDraft();
+  /* words already written that belong to the speech still going on are handed over to it, so nothing repeats */
+  if(more){ const n=words(text).length; if(draft.used>n && align(draft.src, words(text))<0){ DRAFT[lang].used=draft.used-n; draft.used=n; } }
   pending.push({lang,text,conf,t:now,start:S.start[lang]||now,draft});
   clearTimeout(pendT); pendT=setTimeout(resolve, 600);
 }
@@ -268,11 +269,11 @@ async function resolve(){
 
 /* ---------- text that never moves ----------
    The text is written in short pieces (rows) of 5-12 words. A row is added once and never changed again:
-   on the left the original (semi-transparent), on the right its translation. Only the words being spoken
+   the original (semi-transparent) and its translation right under it. Only the words being spoken
    right now, at the very bottom, are still changing. */
 const ROWS={ru:[], en:[]};
 const DRAFT={ru:newDraft(), en:newDraft()};
-function newDraft(){ return {used:0, rows:[]}; }
+function newDraft(){ return {used:0, rows:[], src:[]}; }
 const words=t=>String(t||'').trim().split(/\s+/).filter(Boolean);
 function addRow(lang, text, draft){
   const list=ROWS[lang], prev=list[list.length-1], now=Date.now();
@@ -294,15 +295,32 @@ function chunkTick(){
   const calm=Date.now()-lastChange[lang]>1100;          /* nobody has changed these words for a second */
   const settled=calm ? w.length : w.length-2;            /* the last two words are still being recognized */
   const free=settled-d.used;
-  if(free>=6 || (calm && free>=3)){
-    const n=Math.min(free, 12);
-    addRow(lang, w.slice(d.used, d.used+n).join(' '), d); d.used+=n;
+  if(free>=8 || (calm && free>=3)){
+    const n=Math.min(free, 14);
+    const piece=w.slice(d.used, d.used+n); addRow(lang, piece.join(' '), d); d.src.push(...piece); d.used+=n;
   }
+}
+const norm=x=>x.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+/* position in the final words right after the last written words, or -1 if they cannot be found */
+function align(src, w){
+  if(!src.length) return 0;
+  const tail=src.slice(-3).map(norm), guess=src.length;
+  let best=-1, bestScore=0;
+  for(let k=1;k<=w.length;k++){
+    let sc=0; for(let i=0;i<tail.length;i++){ const a=tail[tail.length-1-i], b=w[k-1-i]; if(b!=null && norm(b)===a) sc++; }
+    if(sc>bestScore || (sc===bestScore && sc>0 && Math.abs(k-guess)<Math.abs(best-guess))){ bestScore=sc; best=k; }
+  }
+  return bestScore>=Math.min(2, tail.length) ? best : -1;
 }
 /* the phrase is finished and its language confirmed: write the rest of it */
 function addLine(lang, text, draft){
   draft = draft || newDraft();
-  const w=words(text); let rest=w.slice(draft.used);   /* words already written stay as they are */
+  const w=words(text);
+  /* words already written stay as they are; find where they end in the final text (the recognizer may have
+     merged or split a few words), so that no word is lost and none is written twice */
+  let from=draft.used ? align(draft.src, w) : 0;
+  if(from<0) from=Math.min(draft.used, w.length);
+  let rest=w.slice(from);
   while(rest.length){ const n=rest.length>14?10:rest.length; addRow(lang, rest.slice(0,n).join(' ')); rest=rest.slice(n); }
 }
 
@@ -362,7 +380,7 @@ function makeRec(lang, track){
     rec.onresult=e=>{
       let interim='';
       for(let i=e.resultIndex;i<e.results.length;i++){ const r=e.results[i];
-        if(r.isFinal){ const t=r[0].transcript.trim(); if(t) onFinal(lang, t, r[0].confidence||0); } else interim+=r[0].transcript; }
+        if(r.isFinal){ const t=r[0].transcript.trim(); let more=false; for(let j=i+1;j<e.results.length;j++) if(!e.results[j].isFinal && e.results[j][0].transcript.trim()) more=true; if(t) onFinal(lang, t, r[0].confidence||0, more); } else interim+=r[0].transcript; }
       interim=interim.trim();
       if(interim && !S.interim[lang]) S.start[lang]=Date.now();
       S.interim[lang]=interim; R.fast=0;
