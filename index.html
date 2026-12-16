@@ -299,8 +299,6 @@ function liveTick(){
 let pending=[], pendT=null, lastWin={lang:null,at:0}, deciding=false, awaiting=null;
 function onFinal(lang, text, conf, more){
   const now=Date.now();
-  /* the other engine's copy of the phrase just decided arrives within ~1.5 s: drop it */
-  if(lastWin.lang && lang!==lastWin.lang && now-lastWin.at<1500) return;
   /* waiting for the right-language version of a phrase: here it is */
   if(awaiting && lang===awaiting.lang){ const w=awaiting; awaiting=null; clearTimeout(w.timer); const d=DRAFT[lang]; DRAFT[lang]=newDraft(); commit(lang, text, d); return; }
   const draft=DRAFT[lang]; DRAFT[lang]=newDraft();
@@ -334,7 +332,6 @@ async function resolve(){
     else if(LIVE.at>began && LIVE.sure) win=LIVE.lang;
   }
   deciding=false;
-  S.interim.ru=''; S.interim.en=''; S.start.ru=0; S.start.en=0;
   if(win && by[win]){ drop(win); commitAll(win, by[win].items); return; }
   if(win && !by[win]){
     /* only the nonsense version has arrived: wait up to 2.5 s for the real one, otherwise drop it */
@@ -348,21 +345,22 @@ async function resolve(){
 }
 
 /* ---------- text in blocks, like a live interpreter ----------
-   While someone speaks, the words are added to the current block (faint). At a natural break (a short
-   pause, the end of a phrase, or about 25 words) the block is translated as a whole, so the sentence keeps
-   its meaning, and the translation appears right under it. Then the next block starts below.
-   Nothing already shown is changed or moved. */
+   A block is what one person says without a long pause (up to ~40 words). While he speaks, his words are
+   added to the block (faint) and the whole block is translated again about twice a second, so the
+   translation keeps the meaning of the whole sentence and follows the speech closely. Only the block at
+   the bottom is still changing; the blocks above it never change or move. */
 const PARAS={ru:[], en:[]};
 const DRAFT={ru:newDraft(), en:newDraft()};
 function newDraft(){ return {used:0, rows:[], src:[]}; }
 const words=t=>String(t||'').trim().split(/\s+/).filter(Boolean);
+const GAP=2200, SOFT=30, HARD=45;
 let lastPieceLang=null;
-const isOpen=(p,lang)=>p && !p.closed && lastPieceLang===lang && Date.now()-p.last<5000;
+const isOpen=(p,lang)=>p && !p.closed && lastPieceLang===lang && Date.now()-p.last<GAP;
 function curPara(lang){
   const list=PARAS[lang], p=list[list.length-1];
   if(isOpen(p,lang)) return p;
   for(const l of ['ru','en']){ const q=PARAS[l][PARAS[l].length-1]; if(q && !q.closed) closeSeg(q); }
-  const np={src:'', shown:'', pieces:[], el:null, last:Date.now(), lang, closed:false};
+  const np={src:'', shown:'', pieces:[], el:null, last:Date.now(), lang, closed:false, trAt:0, rwAt:0, busy:false};
   list.push(np); if(list.length>400){ for(const x of list.splice(0, list.length-400)) x.el && x.el.remove(); }
   return np;
 }
@@ -374,30 +372,59 @@ function addPiece(lang, text, draft){
   p.src += (p.src?' ':'')+o; p.last=Date.now(); p.pieces.push(piece);
   if(draft) draft.rows.push(piece);
   appendSrc(p, o);
-  if(words(p.src).length>=25) closeSeg(p);
+  if(words(p.src).length>=HARD) closeSeg(p); else schedTr(p);
   render();
 }
-/* the block is complete: translate it as a whole and show the translation under it */
+/* translation of a block: always the whole block, the newest text wins, at most every 0.3 s */
+function schedTr(p){
+  if(p.busy || p.tmr) return;
+  const wait=Math.max(0, 300-(Date.now()-p.trAt));
+  p.tmr=setTimeout(()=>{ p.tmr=null; runTr(p); }, p.closed ? 0 : wait);
+}
+async function runTr(p){
+  const src=p.src; if(!src || p.busy) return;
+  if(src===p.trSrc) return;
+  p.busy=true; p.trAt=Date.now();
+  const tr=await translate(src, p.lang);
+  p.busy=false;
+  if(tr && p.src.startsWith(src)){ p.trSrc=src; showTr(p, tr, p.closed && src===p.src); }
+  if(p.src!==p.trSrc) schedTr(p);
+}
+/* new translation of the bottom block: added words go in at once; a reworded beginning at most once a second,
+   so the text you are reading does not keep changing */
+const sameStart=(a,b)=>{ const x=words(a).map(norm), y=words(b).map(norm); const n=Math.max(0,x.length-1); for(let i=0;i<n;i++) if(x[i]!==y[i]) return false; return true; };
+function showTr(p, tr, final){
+  if(tr===p.shown) return;
+  const grows=!p.shown || sameStart(p.shown, tr);
+  if(!grows && !final && Date.now()-p.rwAt<1100){ clearTimeout(p.rwT); p.rwT=setTimeout(()=>{ if(p.trSrc && p.pendTr) showTr(p, p.pendTr, true); }, 1100-(Date.now()-p.rwAt)); p.pendTr=tr; return; }
+  if(!grows) p.rwAt=Date.now();
+  p.pendTr=null; p.shown=tr;
+  if(p.el){ p.el.querySelector('.trl span').textContent=tr; }
+  render(); follow(p.lang);
+}
+/* the block is complete: one last translation of the whole block */
 function closeSeg(p){
   if(!p || p.closed) return; p.closed=true;
-  const src=p.src; if(!src) return;
-  translate(src, p.lang).then(tr=>{ if(p.src!==src || !tr) return; p.shown=tr; if(p.el){ p.el.querySelector('.trl span').textContent=tr; } render(); follow(p.lang); });
+  if(p.pendTr) showTr(p, p.pendTr, true);
+  if(p.src && p.src!==p.trSrc){ clearTimeout(p.tmr); p.tmr=null; if(!p.busy) runTr(p); }
   render();
 }
 function removeRows(lang, pieces){
   /* rare: the first guess about the language was wrong; take those words back out */
   const segs=new Set(pieces.map(x=>x.para));
   for(const x of pieces){ const p=x.para; p.pieces=p.pieces.filter(y=>y!==x); }
-  for(const p of segs){ p.src=p.pieces.map(x=>x.o).join(' '); p.shown='';
+  for(const p of segs){ p.src=p.pieces.map(x=>x.o).join(' '); p.shown=''; p.trSrc='';
     if(!p.src){ p.el && p.el.remove(); PARAS[lang]=PARAS[lang].filter(q=>q!==p); continue; }
     if(p.el){ p.el.querySelector('.src span').textContent=p.src; p.el.querySelector('.trl span').textContent=''; }
-    if(p.closed){ p.closed=false; closeSeg(p); } }
+    schedTr(p); }
   render();
 }
-/* a block whose speaker has stopped is closed after 0.7 s of quiet */
+/* a block ends after a long pause, or at a pause once it is long enough */
 function segTick(){
-  for(const l of ['ru','en']){ const p=PARAS[l][PARAS[l].length-1];
-    if(p && !p.closed && Date.now()-p.last>700 && !(S.cur===l && S.interim[l] && words(S.interim[l]).length>DRAFT[l].used)) closeSeg(p); }
+  for(const l of ['ru','en']){ const p=PARAS[l][PARAS[l].length-1]; if(!p || p.closed) continue;
+    const speaking = S.cur===l && S.interim[l] && words(S.interim[l]).length>DRAFT[l].used;
+    const quiet=Date.now()-Math.max(p.last, lastChange[l]||0);
+    if((!speaking && Date.now()-p.last>GAP) || (words(p.src).length>=SOFT && quiet>700)) closeSeg(p); }
 }
 /* while someone speaks: once the detector confirms the language, settled words go into the paragraph */
 let lastInterim={ru:'',en:''}, lastChange={ru:0,en:0};
@@ -408,16 +435,13 @@ function chunkTick(){
   /* a new speaker right after the previous one in the same language goes on at once; the check of his own voice follows */
   if(LID.state!=='ready' || !(LIVE.sure && LIVE.lang===lang && (LIVE.at>=(S.start[lang]||0) ? Date.now()-LIVE.at<4000 : Date.now()-LIVE.at<2500))) return;
   const w=words(x), d=DRAFT[lang];
-  const calm=Date.now()-lastChange[lang]>600;           /* the words have not changed for half a second */
+  const calm=Date.now()-lastChange[lang]>450;           /* the words have not changed for half a second */
   /* the last words are still being recognized; the first piece of a phrase goes out sooner (after 2-3 words) */
-  const settled=calm ? w.length : w.length-(d.used ? 2 : 1);
+  const settled=calm ? w.length : w.length-1;
   const free=settled-d.used;
-  if(free>=(d.used ? 4 : 2) || (calm && free>=1)){
+  if(free>=2 || (calm && free>=1)){
     const piece=w.slice(d.used, settled); addPiece(lang, piece.join(' '), d); d.src.push(...piece); d.used=settled;
   }
-  /* a short pause after at least 5 words is a natural break: translate the block now */
-  const p=PARAS[lang][PARAS[lang].length-1];
-  if(calm && d.used===w.length && p && !p.closed && Date.now()-lastChange[lang]>700 && words(p.src).length>=5) closeSeg(p);
 }
 const norm=x=>x.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 /* position in w right after the words that end src, or -1 if they cannot be found */
@@ -438,7 +462,6 @@ function addLine(lang, text, draft){
   let from=draft.used ? align(draft.src, w) : 0;
   if(from<0) from=Math.min(draft.used, w.length);
   const rest=w.slice(from); if(rest.length) addPiece(lang, rest.join(' '));
-  const p=PARAS[lang][PARAS[lang].length-1]; if(p && !p.closed) closeSeg(p);   /* end of the phrase */
 }
 
 /* ---------- drawing: text is only ever added at the end ---------- */
