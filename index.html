@@ -110,14 +110,32 @@ const HEARD={
     [R('(?:гидро?макс|гидра макс|гидро макс)\\p{L}*'), 'Гидрамакс'],
     [R('(?:мизу ?майн|мизу майн|мизумаин)\\p{L}*'), 'Мизумайн'],
     [R('аш[- ]?(?:пятьсот|500)'), 'H-500'],
-    [R('эмэлэм|эм эл эм|млм'), 'МЛМ']
+    [R('эмэлэм|эм эл эм|млм'), 'МЛМ'],
+    /* names of colleagues (endings kept) */
+    [R('христиан(ин|ина|ину|ином|ине|а|у|ом|е)?'), (m,e)=>'Кристиан'+(e&&!/^ин/.test(e)?e:'')],
+    [R('(?:рафаэл|рафаль|рафл|обертк)(ь|я|ю|ем|е|а|у|ой|и)?'), 'Рафал'],
+    [R('рустам(а|у|ом|е)?'), (m,e)=>'Рустэм'+(e||'')],
+    [R('эдвард(а|у|ом|е)?'), (m,e)=>'Эдуард'+(e||'')],
+    [R('(?:овсипян|офсепян|овсепьян|овсеп ян)'), 'Овсепян'],
+    [R('(?:мехрабян|миграбян|меграбьян)'), 'Меграбян'],
+    [R('(?:монасян|манасьян)'), 'Манасян'],
+    [R('(?:пузальков|пузолков)(а|у|ым|е)?'), (m,e)=>'Пузалков'+(e||'')],
+    [R('(?:эвелия|эвилио|эвелиа|евелио)'), 'Эвелио'],
+    [R('(?:нестерчюк|нестерчук)'), 'Нестерчук'],
+    [R('(?:бегуленка|бегулинко)'), 'Бегуленко'],
   ],
   en:[
     [R('(?:coral|corral|choral|chorale|core|carol|caro) ?clubs?'), 'Coral Club'],
     [R('k\\.? ?p\\.? ?i\\.?s?|kpis?'), m=>/s$/i.test(m)?'KPIs':'KPI'],
     [R('coral (?:mine|mind|main)'), 'Coral Mine'],
     [R('(?:b[- ]?luron|be luron|bee luron)'), 'B-Luron'],
-    [R('m\\.? ?l\\.? ?m\\.?|mlm'), 'MLM']
+    [R('m\\.? ?l\\.? ?m\\.?|mlm'), 'MLM'],
+    [R('biblically|by weekly|bye weekly'), 'bi-weekly'],
+    [R('christians?'), 'Kristian'],
+    [R('(?:rafael|raphael|rafael|rafa)'), 'Rafal'],
+    [R('rustam'), 'Rustem'],
+    [R('(?:ovsepian|ovsepyan|of sepian)'), 'Ovsepyan'],
+    [R('(?:evelyo|evelyn yo|avelio)'), 'Evelio'],
   ]
 };
 /* how the translation should name things (applied to the translator's output) */
@@ -131,7 +149,9 @@ const SAY={
     [R('commodity turnover|trade turnover'), 'sales volume'],
     [R('first[- ]line'), 'frontline'],
     [R('personal volume'), 'personal volume (PV)'],
-    [R('group volume'), 'group volume (GV)']
+    [R('group volume'), 'group volume (GV)'],
+    [R('christian'), 'Kristian'], [R('rustam'), 'Rustem'], [R('edward'), 'Eduard'], [R('ovsepian'), 'Ovsepyan'],
+    [R('megrabian|mehrabyan'), 'Megrabyan'], [R('manasian'), 'Manasyan'], [R('raphael|rafael'), 'Rafal']
   ],
   en:[ /* English speech -> Russian text */
     [R('(?:коралл?ов\\p{L}*|корал\\p{L}*) клуб\\p{L}*'), 'Coral Club'],
@@ -143,7 +163,10 @@ const SAY={
     [R('нисходящ\\p{L}*'), 'структура'],
     [R('восходящ\\p{L}* лини\\p{L}*|аплайн\\p{L}*'), 'вышестоящий спонсор'],
     [R('передов\\p{L}* лини\\p{L}*|линии фронта|линия фронта'), 'первая линия'],
-    [R('ключев\\p{L}* показател\\p{L}* эффективности'), 'KPI']
+    [R('ключев\\p{L}* показател\\p{L}* эффективности'), 'KPI'],
+    [R('христиан(а|у|ом|е)?'), (m,e)=>'Кристиан'+(e||'')], [R('(?:рафаэл|рафаль)(ь|я|ю|ем|е)?'), 'Рафал'],
+    [R('рустам(а|у|ом|е)?'), (m,e)=>'Рустэм'+(e||'')], [R('эдвард(а|у|ом|е)?'), (m,e)=>'Эдуард'+(e||'')],
+    [R('эвелио|евелио'), 'Эвелио'], [R('джорджи'), 'Джордж']
   ]
 };
 /* English MLM words that Google translates wrongly: the Russian term is put in before translating (it is kept as is) */
@@ -324,57 +347,57 @@ async function resolve(){
   drop(win); commitAll(win, by[win].items);
 }
 
-/* ---------- continuous paragraphs that only grow ----------
-   While someone speaks, the settled words are added to the end of a paragraph about every half second,
-   and the translation of the paragraph grows under it at the same pace. What is already written is
-   never changed or moved: new words are only ever added at the end. A new paragraph starts after a
-   pause of 5 s or when the other language is spoken. */
+/* ---------- text in blocks, like a live interpreter ----------
+   While someone speaks, the words are added to the current block (faint). At a natural break (a short
+   pause, the end of a phrase, or about 25 words) the block is translated as a whole, so the sentence keeps
+   its meaning, and the translation appears right under it. Then the next block starts below.
+   Nothing already shown is changed or moved. */
 const PARAS={ru:[], en:[]};
 const DRAFT={ru:newDraft(), en:newDraft()};
 function newDraft(){ return {used:0, rows:[], src:[]}; }
 const words=t=>String(t||'').trim().split(/\s+/).filter(Boolean);
 let lastPieceLang=null;
+const isOpen=(p,lang)=>p && !p.closed && lastPieceLang===lang && Date.now()-p.last<5000;
 function curPara(lang){
-  const list=PARAS[lang], p=list[list.length-1], now=Date.now();
-  if(p && now-p.last<5000 && lastPieceLang===lang && p.src.length<650) return p;
-  const np={src:'', shown:'', pieces:[], el:null, last:now, lang};
-  list.push(np); if(list.length>300){ for(const x of list.splice(0, list.length-300)) x.el && x.el.remove(); }
+  const list=PARAS[lang], p=list[list.length-1];
+  if(isOpen(p,lang)) return p;
+  for(const l of ['ru','en']){ const q=PARAS[l][PARAS[l].length-1]; if(q && !q.closed) closeSeg(q); }
+  const np={src:'', shown:'', pieces:[], el:null, last:Date.now(), lang, closed:false};
+  list.push(np); if(list.length>400){ for(const x of list.splice(0, list.length-400)) x.el && x.el.remove(); }
   return np;
 }
-/* add a piece of speech to the end of the paragraph and translate it */
+/* add words to the end of the current block */
 function addPiece(lang, text, draft){
   const o=clean(fixHeard(lang, text)); if(!o) return;
   const p=curPara(lang); lastPieceLang=lang;
-  const piece={o, para:p, full:null, done:false, gone:false};
+  const piece={o, para:p};
   p.src += (p.src?' ':'')+o; p.last=Date.now(); p.pieces.push(piece);
   if(draft) draft.rows.push(piece);
   appendSrc(p, o);
-  /* the whole paragraph is translated, so the sentence keeps its context; only the new part is added */
-  translate(p.src, lang).then(full=>{ piece.full=full||''; piece.done=true; flush(p); });
+  if(words(p.src).length>=25) closeSeg(p);
   render();
 }
-/* translations are added strictly in order, and only ever added */
-let flushing=new Set();
-async function flush(p){
-  if(flushing.has(p)) return; flushing.add(p);
-  try{
-    while(true){
-      const next=p.pieces.find(x=>!x.out && !x.gone); if(!next || !next.done) break;
-      let add='';
-      const have=words(p.shown), full=words(next.full);
-      let at = have.length ? align(have, full) : 0;
-      if(at>=0 && at>=Math.floor(have.length*0.7)) add=full.slice(at).join(' ');
-      else add=await translate(next.o, p.lang);          /* the paragraph was reworded: translate just this piece */
-      next.out=true;
-      if(add){ p.shown += (p.shown?' ':'')+add; appendTr(p, add); }
-    }
-  } finally { flushing.delete(p); }
+/* the block is complete: translate it as a whole and show the translation under it */
+function closeSeg(p){
+  if(!p || p.closed) return; p.closed=true;
+  const src=p.src; if(!src) return;
+  translate(src, p.lang).then(tr=>{ if(p.src!==src || !tr) return; p.shown=tr; if(p.el){ p.el.querySelector('.trl span').textContent=tr; } render(); follow(p.lang); });
+  render();
 }
 function removeRows(lang, pieces){
   /* rare: the first guess about the language was wrong; take those words back out */
-  for(const x of pieces){ x.gone=true; const p=x.para; p.pieces=p.pieces.filter(y=>y!==x); }
-  for(const p of new Set(pieces.map(x=>x.para))){ p.src=p.pieces.map(x=>x.o).join(' '); p.shown=''; p.pieces.forEach(x=>{ x.out=false; }); if(p.el){ p.el.querySelector('.src span').textContent=p.src; p.el.querySelector('.trl span').textContent=''; } flush(p); }
+  const segs=new Set(pieces.map(x=>x.para));
+  for(const x of pieces){ const p=x.para; p.pieces=p.pieces.filter(y=>y!==x); }
+  for(const p of segs){ p.src=p.pieces.map(x=>x.o).join(' '); p.shown='';
+    if(!p.src){ p.el && p.el.remove(); PARAS[lang]=PARAS[lang].filter(q=>q!==p); continue; }
+    if(p.el){ p.el.querySelector('.src span').textContent=p.src; p.el.querySelector('.trl span').textContent=''; }
+    if(p.closed){ p.closed=false; closeSeg(p); } }
   render();
+}
+/* a block whose speaker has stopped is closed after 0.7 s of quiet */
+function segTick(){
+  for(const l of ['ru','en']){ const p=PARAS[l][PARAS[l].length-1];
+    if(p && !p.closed && Date.now()-p.last>700 && !(S.cur===l && S.interim[l] && words(S.interim[l]).length>DRAFT[l].used)) closeSeg(p); }
 }
 /* while someone speaks: once the detector confirms the language, settled words go into the paragraph */
 let lastInterim={ru:'',en:''}, lastChange={ru:0,en:0};
@@ -392,6 +415,9 @@ function chunkTick(){
   if(free>=(d.used ? 4 : 2) || (calm && free>=1)){
     const piece=w.slice(d.used, settled); addPiece(lang, piece.join(' '), d); d.src.push(...piece); d.used=settled;
   }
+  /* a short pause after at least 5 words is a natural break: translate the block now */
+  const p=PARAS[lang][PARAS[lang].length-1];
+  if(calm && d.used===w.length && p && !p.closed && Date.now()-lastChange[lang]>700 && words(p.src).length>=5) closeSeg(p);
 }
 const norm=x=>x.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 /* position in w right after the words that end src, or -1 if they cannot be found */
@@ -412,6 +438,7 @@ function addLine(lang, text, draft){
   let from=draft.used ? align(draft.src, w) : 0;
   if(from<0) from=Math.min(draft.used, w.length);
   const rest=w.slice(from); if(rest.length) addPiece(lang, rest.join(' '));
+  const p=PARAS[lang][PARAS[lang].length-1]; if(p && !p.closed) closeSeg(p);   /* end of the phrase */
 }
 
 /* ---------- drawing: text is only ever added at the end ---------- */
@@ -449,7 +476,7 @@ function renderPanel(lang){
   const x = S.running && S.cur===lang && ok ? S.interim[lang] : '';
   const tail = x ? clean(fixHeard(lang, words(x).slice(DRAFT[lang].used).join(' '))) : '';
   let p=PARAS[lang][PARAS[lang].length-1];
-  if(tail && !(p && Date.now()-p.last<5000 && lastPieceLang===lang)){
+  if(tail && !isOpen(p,lang)){
     /* a new paragraph is about to start: show the words in an empty one */
     if(!v.tmp){ v.tmp=paraEl({}); v.list.append(v.tmp); }
     p={el:v.tmp};
@@ -459,7 +486,7 @@ function renderPanel(lang){
     const st=p.el.querySelector('.src .tail'), tt=p.el.querySelector('.trl .tail');
     const want=tail ? (p.el.querySelector('.src span').textContent?' ':'')+tail : '';
     if(st.textContent!==want) st.textContent=want;
-    const pend = tail || (p.pieces && p.pieces.some(x=>!x.out)) ? ' …' : '';
+    const pend = tail || (p.pieces && !p.shown) ? ' …' : '';
     if(tt.textContent!==pend) tt.textContent=pend;
     v.tailP = tail||pend ? p.el : null;
   }
@@ -582,7 +609,7 @@ async function start(){
   S.running=true; $('go').classList.add('on'); $('goTx').textContent='Stop';
   showListening();
   recs=['ru','en'].map(l=>makeRec(l, mixTrack.clone()));
-  clearInterval(liveTimer); liveTimer=setInterval(()=>{ liveTick(); chunkTick(); }, 120);
+  clearInterval(liveTimer); liveTimer=setInterval(()=>{ liveTick(); chunkTick(); segTick(); }, 120);
   render();
 }
 function stop(){
@@ -591,7 +618,7 @@ function stop(){
   recs.forEach(r=>r.stop()); recs=[];
   closeMics(); $('micpick').hidden=true; display&&display.getTracks().forEach(t=>t.stop()); display=null; mixNode=null;
   try{ ctx&&ctx.close(); }catch(e){} ctx=null; mixTrack=null; ring=null; ringNode=null;
-  S.interim={ru:'',en:''}; DRAFT.ru=newDraft(); DRAFT.en=newDraft();
+  S.interim={ru:'',en:''}; DRAFT.ru=newDraft(); DRAFT.en=newDraft(); for(const l of ['ru','en']) closeSeg(PARAS[l][PARAS[l].length-1]);
   $('go').classList.remove('on'); $('goTx').textContent='Start'; setStatus('Stopped'); render();
 }
 function fail(msg){ stop(); setStatus('Error','err'); toast(msg); }
