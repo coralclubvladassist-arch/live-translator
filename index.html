@@ -261,8 +261,11 @@ async function resolve(){
 function addLine(lang, text){
   const src=clean(text);
   const l={lang, orig:src, tr:S.liveTr[lang]||'', t:Date.now()};
-  S.liveTr[lang]=''; S.lines.push(l); if(S.lines.length>800) S.lines.splice(0, S.lines.length-800); render();
-  translate(src, lang).then(tr=>{ if(l.orig===src){ l.tr=tr; render(); refine(lang); } });
+  const prev=paragraphs(lang).pop();
+  S.liveTr[lang]=''; S.lines.push(l);
+  const now=paragraphs(lang).pop(); if(prev && now.key!==prev.key) refine(lang, prev.key);
+  clearTimeout(REF[lang]); REF[lang]=setTimeout(()=>refine(lang), 8500); if(S.lines.length>800) S.lines.splice(0, S.lines.length-800); render();
+  translate(src, lang).then(tr=>{ if(l.orig===src){ l.tr=tr; render(); } });
   return l;
 }
 /* paragraphs: phrases in one language without long pauses; the whole paragraph is re-translated so sentences keep their context */
@@ -273,26 +276,42 @@ function paragraphs(lang){
     else out.push({key:l.t, items:[l], end:l.t, len:l.orig.length}); }
   return out;
 }
-async function refine(lang){
-  const ps=paragraphs(lang), p=ps[ps.length-1]; if(!p || p.items.length<2) return;
+/* a paragraph is polished once, after it is finished (8 s pause or a new paragraph), never while it is being read live */
+const REF={ru:0, en:0};
+async function refine(lang, key){
+  const ps=paragraphs(lang), p=key==null?ps[ps.length-1]:ps.find(x=>x.key===key); if(!p || p.items.length<2) return;
+  if(p.items.some(l=>!l.tr)) await new Promise(r=>setTimeout(r,800));
   const n=p.items.length, tr=await translate(p.items.map(o=>o.orig).join(' '), lang);
   if(!tr) return; const cur=S.btr[p.key]; if(!cur || cur.n<=n){ S.btr[p.key]={n,tr}; render(); }
 }
 
 /* live translation of the phrase being spoken: at most two requests a second, always the newest words */
-let liveBusy=false, lastLive=0, liveWait=null;
+let liveBusy=false, lastLive=0, liveWait=null; const LIVESRC={ru:'', en:''};
 async function liveTranslate(){
   if(liveBusy) return;
-  const w=450-(Date.now()-lastLive); if(w>0){ if(!liveWait) liveWait=setTimeout(()=>{ liveWait=null; liveTranslate(); }, w); return; }
-  const lang=S.cur, text=S.interim[lang]; if(!text) return;
+  const w=1100-(Date.now()-lastLive); if(w>0){ if(!liveWait) liveWait=setTimeout(()=>{ liveWait=null; liveTranslate(); }, w); return; }
+  const lang=S.cur, full=S.interim[lang]; if(!full) return;
+  /* the last two words are still being recognized and often change: translate only the settled part */
+  const words=full.split(/\s+/), text=words.length>5 ? words.slice(0,-2).join(' ') : full;
+  if(text===LIVESRC[lang]) return;
   liveBusy=true; lastLive=Date.now();
   const tr=await translate(clean(text), lang);
   liveBusy=false;
-  if(S.interim[lang] && tr){ S.liveTr[lang]=tr; render(); }
-  if(S.interim[S.cur] && S.interim[S.cur]!==text) liveTranslate();
+  if(S.interim[lang] && tr){ LIVESRC[lang]=text; S.liveTr[lang]=tr; render(); }
+  if(S.interim[S.cur] && S.interim[S.cur]!==full) liveTranslate();
 }
 
 /* ---------- rendering: two panels of continuous text ---------- */
+/* the words being spoken are shown calmly: new words at most ~3 times a second, corrections of already shown words at most once a second */
+const SHOWN={ru:{o:'',at:0}, en:{o:'',at:0}}; let calmT=0;
+function calmOrig(lang){
+  const x=S.interim[lang]||'', sh=SHOWN[lang];
+  if(!x){ sh.o=''; LIVESRC[lang]=''; return ''; }
+  const age=Date.now()-sh.at, grows=x.startsWith(sh.o);
+  if(x!==sh.o && ((grows && age>320) || age>1000 || !sh.o)){ sh.o=x; sh.at=Date.now(); }
+  else if(x!==sh.o && !calmT) calmT=setTimeout(()=>{ calmT=0; render(); }, 350);
+  return sh.o;
+}
 /* only the paragraphs that changed are redrawn; the rest of the text stays untouched */
 const VIEW={ru:new Map(), en:new Map()};
 function para(orig, tr, liveOrig, liveTr){
@@ -306,17 +325,17 @@ function para(orig, tr, liveOrig, liveTr){
 function renderPanel(lang){
   const box=$('t-'+lang), stick=box.scrollHeight-box.scrollTop-box.clientHeight<140, top0=box.scrollTop;
   const ps=paragraphs(lang).slice(-80);
-  const live = S.running && S.cur===lang && S.interim[lang];
+  const live = S.running && S.cur===lang && S.interim[lang] ? calmOrig(lang) : (SHOWN[lang].o='', '');
   const glue = !!live && ps.length && Date.now()-ps[ps.length-1].end<8000;
   const want=[];
   ps.forEach((p,i)=>{
     const bt=S.btr[p.key];
     const tr=(bt?[bt.tr, ...p.items.slice(bt.n).map(l=>l.tr||'…')]:p.items.map(l=>l.tr||'…')).join(' ');
     const orig=p.items.map(l=>l.orig).join(' ');
-    const lo = glue && i===ps.length-1 ? S.interim[lang] : null, lt = lo!=null ? S.liveTr[lang] : null;
+    const lo = glue && i===ps.length-1 ? live : null, lt = lo!=null ? S.liveTr[lang] : null;
     want.push({key:p.key, args:[orig,tr,lo,lt]});
   });
-  if(live && !glue) want.push({key:'live', args:['', '', S.interim[lang], S.liveTr[lang]]});
+  if(live && !glue) want.push({key:'live', args:['', '', live, S.liveTr[lang]]});
   if(!want.length) want.push({key:'hint', hint:true});
   const cache=VIEW[lang], nodes=[];
   for(const w of want){
