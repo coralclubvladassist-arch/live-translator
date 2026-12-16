@@ -204,8 +204,10 @@ function lastAudio(seconds){
 /* runs again as soon as the previous check is done, so a switch of language is noticed within about a second */
 let liveTimer=null; const LIVE={lang:null, at:0, sure:false};
 function liveTick(){
-  if(!S.running || LID.busy || LID.next || Date.now()-LIVE.at<1200 || !(S.interim.ru || S.interim.en)) return;
+  if(!S.running || LID.busy || LID.next || !(S.interim.ru || S.interim.en)) return;
   const began=Math.min(...['ru','en'].map(l=>S.start[l]||Infinity));
+  /* a new speaker is checked right away; the same speaker at most every 1.2 s */
+  if(LIVE.at>=began && Date.now()-LIVE.at<1200) return;
   const secs=Math.min(3, Math.max(0.8, (Date.now()-began)/1000+0.3));
   detect(lastAudio(secs)).then(r=>{ if(!r) return; LIVE.lang=r.lang; LIVE.at=Date.now(); LIVE.sure=r.sure;
     if(r.sure && r.lang!==S.cur){ S.cur=r.lang; render(); } chunkTick(); });
@@ -324,7 +326,8 @@ function chunkTick(){
   if(!S.running) return;
   const lang=S.cur, x=S.interim[lang]; if(!x) return;
   /* only when the language detector is working and has just confirmed this language (no look-alike nonsense) */
-  if(LID.state!=='ready' || !(LIVE.sure && LIVE.lang===lang && LIVE.at>=(S.start[lang]||0) && Date.now()-LIVE.at<3000)) return;
+  /* a new speaker right after the previous one in the same language goes on at once; the check of his own voice follows */
+  if(LID.state!=='ready' || !(LIVE.sure && LIVE.lang===lang && (LIVE.at>=(S.start[lang]||0) ? Date.now()-LIVE.at<4000 : Date.now()-LIVE.at<2500))) return;
   const w=words(x), d=DRAFT[lang];
   const calm=Date.now()-lastChange[lang]>600;           /* the words have not changed for half a second */
   const settled=calm ? w.length : w.length-2;            /* the last two words are still being recognized */
@@ -385,7 +388,7 @@ function renderPanel(lang){
   const v=panelParts(lang);
   for(const p of PARAS[lang]) if(!p.el){ const el=paraEl(p); el.querySelector('.src span').textContent=p.src; el.querySelector('.trl span').textContent=p.shown; v.list.append(el); }
   /* the words being spoken right now: faint, at the end of the current paragraph (only once the language is confirmed) */
-  const ok = LID.state!=='ready' || (LIVE.sure && LIVE.lang===lang && LIVE.at>=(S.start[lang]||0));
+  const ok = LID.state!=='ready' || (LIVE.sure && LIVE.lang===lang && (LIVE.at>=(S.start[lang]||0) || Date.now()-LIVE.at<6000));
   const x = S.running && S.cur===lang && ok ? S.interim[lang] : '';
   const tail = x ? words(x).slice(DRAFT[lang].used).join(' ') : '';
   let p=PARAS[lang][PARAS[lang].length-1];
