@@ -96,6 +96,61 @@ const BAD = [
 ];
 function clean(s){ let out=String(s||''); for(const r of BAD) out=out.replace(r,'***'); return out.replace(/\b\w\*{2,}\w*/g,'***'); }
 
+/* ---------- Coral Club vocabulary ----------
+   Speech recognition does not know company words: here they are put right in the recognized text,
+   and the translator is helped to keep them (company and product names, KPI, MLM terms). */
+const NB='(?<![\\p{L}\\p{N}])', NA='(?![\\p{L}\\p{N}])';
+const R=(s)=>new RegExp(NB+s+NA,'giu');
+const HEARD={
+  ru:[
+    [R('(?:корал+|каралл?|корралл?)(?:ов\\p{L}*)?[- ]?(?:клаб|клуб)\\p{L}*'), 'Coral Club'],
+    [R('(?:кипиай|кейпиай|кей пи ай|кэй пи ай|кей пи и|ка пэ и|кпи|кипиаи)'), 'KPI'],
+    [R('(?:корал+|коралл?ов\\p{L}*) ?майн\\p{L}*'), 'Coral Mine'],
+    [R('(?:би[- ]?лурон|белурон|билурон|би лурон)\\p{L}*'), 'Би-Лурон'],
+    [R('(?:гидро?макс|гидра макс|гидро макс)\\p{L}*'), 'Гидрамакс'],
+    [R('(?:мизу ?майн|мизу майн|мизумаин)\\p{L}*'), 'Мизумайн'],
+    [R('аш[- ]?(?:пятьсот|500)'), 'H-500'],
+    [R('эмэлэм|эм эл эм|млм'), 'МЛМ']
+  ],
+  en:[
+    [R('(?:coral|corral|choral|chorale|core|carol|caro) ?clubs?'), 'Coral Club'],
+    [R('k\\.? ?p\\.? ?i\\.?s?|kpis?'), m=>/s$/i.test(m)?'KPIs':'KPI'],
+    [R('coral (?:mine|mind|main)'), 'Coral Mine'],
+    [R('(?:b[- ]?luron|be luron|bee luron)'), 'B-Luron'],
+    [R('m\\.? ?l\\.? ?m\\.?|mlm'), 'MLM']
+  ]
+};
+/* how the translation should name things (applied to the translator's output) */
+const SAY={
+  ru:[ /* Russian speech -> English text */
+    [R('coral club'), 'Coral Club'],
+    [R('(?:hydromax|hydra max|gidramax|hydramax)'), 'Hydramax'],
+    [R('(?:mizumine|mizumain|mizu mine)'), 'Mizumine'],
+    [R('bi-luron|be-luron|b luron'), 'B-Luron'],
+    [R('food additives|biologically active additives|BAAs?'), 'dietary supplements'],
+    [R('commodity turnover|trade turnover'), 'sales volume'],
+    [R('first[- ]line'), 'frontline'],
+    [R('personal volume'), 'personal volume (PV)'],
+    [R('group volume'), 'group volume (GV)']
+  ],
+  en:[ /* English speech -> Russian text */
+    [R('(?:коралл?ов\\p{L}*|корал\\p{L}*) клуб\\p{L}*'), 'Coral Club'],
+    [R('посол'), m=>m[0]==='П'?'Амбассадор':'амбассадор'],
+    [R('посл(ы|ов|ам|ами|ах|а|у|ом)'), (m,e)=>(m[0]==='П'?'А':'а')+'мбассадор'+e],
+    [R('нижестоящ\\p{L}* лини\\p{L}*'), 'структура'],
+    [R('объ[её]м\\p{L}* групп\\p{L}*'), 'групповой объем'],
+    [R('нисходящ\\p{L}* лини\\p{L}*'), 'структура'],
+    [R('нисходящ\\p{L}*'), 'структура'],
+    [R('восходящ\\p{L}* лини\\p{L}*|аплайн\\p{L}*'), 'вышестоящий спонсор'],
+    [R('передов\\p{L}* лини\\p{L}*|линии фронта|линия фронта'), 'первая линия'],
+    [R('ключев\\p{L}* показател\\p{L}* эффективности'), 'KPI']
+  ]
+};
+/* English MLM words that Google translates wrongly: the Russian term is put in before translating (it is kept as is) */
+const PRE={ en:[[R('downlines?'), 'структура'], [R('frontlines?|front[- ]line'), 'первая линия'], [R('upline sponsors?|uplines?'), 'вышестоящий спонсор']], ru:[] };
+function fixHeard(lang, t){ let s=String(t||''); for(const [r,v] of HEARD[lang]) s=s.replace(r,v); return s; }
+function fixSaid(from, t){ let s=String(t||''); for(const [r,v] of SAY[from]) s=s.replace(r,v); return s; }
+
 /* ---------- translation (Google first, Chrome's built-in translator as fallback) ---------- */
 const local={};
 async function prepLocal(){ if(!('Translator' in self)) return; for(const a of ['ru','en']){ const b=LANGS[a].to; try{ if(await Translator.availability({sourceLanguage:a,targetLanguage:b})!=='unavailable') local[a]=Translator.create({sourceLanguage:a,targetLanguage:b}).catch(()=>null); }catch(e){} } }
@@ -106,10 +161,10 @@ async function translate(text, from){
   return out;
 }
 async function translateRaw(text, from){
-  const to=LANGS[from].to;
+  const to=LANGS[from].to; text=fixHeard(from, text); for(const [r,v] of PRE[from]) text=text.replace(r,v);
   try{ const r=await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl='+from+'&tl='+to+'&q='+encodeURIComponent(text));
-    if(r.ok){ const j=await r.json(); const out=j[0].map(x=>x[0]).join(''); if(out) return clean(out); } }catch(e){}
-  const t=await local[from]; if(t){ try{ return clean(await t.translate(text)); }catch(e){} }
+    if(r.ok){ const j=await r.json(); const out=j[0].map(x=>x[0]).join(''); if(out) return clean(fixSaid(from, out)); } }catch(e){}
+  const t=await local[from]; if(t){ try{ return clean(fixSaid(from, await t.translate(text))); }catch(e){} }
   return '';
 }
 
@@ -288,7 +343,7 @@ function curPara(lang){
 }
 /* add a piece of speech to the end of the paragraph and translate it */
 function addPiece(lang, text, draft){
-  const o=clean(text); if(!o) return;
+  const o=clean(fixHeard(lang, text)); if(!o) return;
   const p=curPara(lang); lastPieceLang=lang;
   const piece={o, para:p, full:null, done:false, gone:false};
   p.src += (p.src?' ':'')+o; p.last=Date.now(); p.pieces.push(piece);
@@ -392,7 +447,7 @@ function renderPanel(lang){
   /* the words being spoken right now: faint, at the end of the current paragraph (only once the language is confirmed) */
   const ok = LID.state!=='ready' || (LIVE.sure && LIVE.lang===lang && (LIVE.at>=(S.start[lang]||0) || Date.now()-LIVE.at<6000));
   const x = S.running && S.cur===lang && ok ? S.interim[lang] : '';
-  const tail = x ? words(x).slice(DRAFT[lang].used).join(' ') : '';
+  const tail = x ? clean(fixHeard(lang, words(x).slice(DRAFT[lang].used).join(' '))) : '';
   let p=PARAS[lang][PARAS[lang].length-1];
   if(tail && !(p && Date.now()-p.last<5000 && lastPieceLang===lang)){
     /* a new paragraph is about to start: show the words in an empty one */
