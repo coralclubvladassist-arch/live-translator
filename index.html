@@ -40,12 +40,11 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax
 .text{flex:1;overflow-y:auto;padding:16px 22px 22px;font-size:19px;line-height:1.65;overflow-anchor:none}
 .text p{margin:0 0 14px}
 .text{container-type:inline-size;position:relative}
-.row{margin:0 0 12px}
-.row.gap{margin-top:22px}
-.row .src{font-size:15px;line-height:1.5;color:var(--ink);opacity:.42;margin-bottom:1px}
-.row .trl{color:var(--ink)}
-.row .trl.wait{color:var(--dim)}
-.row.live .src{opacity:.3}
+.para{margin:0 0 20px}
+.para .src{font-size:15px;line-height:1.55;color:var(--ink);opacity:.42;margin-bottom:4px}
+.para .src .tail{opacity:.75}
+.para .trl{color:var(--ink)}
+.para .trl .tail{color:var(--dim)}
 .pad{height:36vh}
 .text .hint{color:var(--dim);font-size:15px}
 .panel.speaking{border-color:var(--champ);box-shadow:0 0 0 3px rgba(196,169,107,.18),0 12px 32px -16px rgba(20,33,61,.18)}
@@ -267,43 +266,75 @@ async function resolve(){
   drop(win); commitAll(win, by[win].items);
 }
 
-/* ---------- text that never moves ----------
-   The text is written in short pieces (rows) of 5-12 words. A row is added once and never changed again:
-   the original (semi-transparent) and its translation right under it. Only the words being spoken
-   right now, at the very bottom, are still changing. */
-const ROWS={ru:[], en:[]};
+/* ---------- continuous paragraphs that only grow ----------
+   While someone speaks, the settled words are added to the end of a paragraph about every half second,
+   and the translation of the paragraph grows under it at the same pace. What is already written is
+   never changed or moved: new words are only ever added at the end. A new paragraph starts after a
+   pause of 5 s or when the other language is spoken. */
+const PARAS={ru:[], en:[]};
 const DRAFT={ru:newDraft(), en:newDraft()};
 function newDraft(){ return {used:0, rows:[], src:[]}; }
 const words=t=>String(t||'').trim().split(/\s+/).filter(Boolean);
-function addRow(lang, text, draft){
-  const list=ROWS[lang], prev=list[list.length-1], now=Date.now();
-  const r={o:clean(text), tr:'', t:now, gap:!!prev && now-prev.t>8000, el:null};
-  list.push(r); if(draft) draft.rows.push(r);
-  if(list.length>1500){ for(const x of list.splice(0, list.length-1500)) x.el && x.el.remove(); }
-  translate(r.o, lang).then(tr=>{ r.tr=tr||'—'; fillRow(r); });
-  render(); return r;
+let lastPieceLang=null;
+function curPara(lang){
+  const list=PARAS[lang], p=list[list.length-1], now=Date.now();
+  if(p && now-p.last<5000 && lastPieceLang===lang && p.src.length<650) return p;
+  const np={src:'', shown:'', pieces:[], el:null, last:now, lang};
+  list.push(np); if(list.length>300){ for(const x of list.splice(0, list.length-300)) x.el && x.el.remove(); }
+  return np;
 }
-function removeRows(lang, rows){ const set=new Set(rows); ROWS[lang]=ROWS[lang].filter(r=>{ if(set.has(r)){ r.el && r.el.remove(); return false; } return true; }); render(); }
-/* while someone speaks: once the language is confirmed, settled words are written as rows */
-let lastInterim={ru:'',en:''}, lastChange={ru:0,en:0}; const LIVE_ROWS=false;
+/* add a piece of speech to the end of the paragraph and translate it */
+function addPiece(lang, text, draft){
+  const o=clean(text); if(!o) return;
+  const p=curPara(lang); lastPieceLang=lang;
+  const piece={o, para:p, full:null, done:false, gone:false};
+  p.src += (p.src?' ':'')+o; p.last=Date.now(); p.pieces.push(piece);
+  if(draft) draft.rows.push(piece);
+  appendSrc(p, o);
+  /* the whole paragraph is translated, so the sentence keeps its context; only the new part is added */
+  translate(p.src, lang).then(full=>{ piece.full=full||''; piece.done=true; flush(p); });
+  render();
+}
+/* translations are added strictly in order, and only ever added */
+let flushing=new Set();
+async function flush(p){
+  if(flushing.has(p)) return; flushing.add(p);
+  try{
+    while(true){
+      const next=p.pieces.find(x=>!x.out && !x.gone); if(!next || !next.done) break;
+      let add='';
+      const have=words(p.shown), full=words(next.full);
+      let at = have.length ? align(have, full) : 0;
+      if(at>=0 && at>=Math.floor(have.length*0.7)) add=full.slice(at).join(' ');
+      else add=await translate(next.o, p.lang);          /* the paragraph was reworded: translate just this piece */
+      next.out=true;
+      if(add){ p.shown += (p.shown?' ':'')+add; appendTr(p, add); }
+    }
+  } finally { flushing.delete(p); }
+}
+function removeRows(lang, pieces){
+  /* rare: the first guess about the language was wrong; take those words back out */
+  for(const x of pieces){ x.gone=true; const p=x.para; p.pieces=p.pieces.filter(y=>y!==x); }
+  for(const p of new Set(pieces.map(x=>x.para))){ p.src=p.pieces.map(x=>x.o).join(' '); p.shown=''; p.pieces.forEach(x=>{ x.out=false; }); if(p.el){ p.el.querySelector('.src span').textContent=p.src; p.el.querySelector('.trl span').textContent=''; } flush(p); }
+  render();
+}
+/* while someone speaks: once the detector confirms the language, settled words go into the paragraph */
+let lastInterim={ru:'',en:''}, lastChange={ru:0,en:0};
 function chunkTick(){
-  /* switched off: a phrase is written only after the detector has confirmed its language for the whole phrase,
-     otherwise look-alike nonsense from the other language could slip in */
-  if(!S.running || !LIVE_ROWS) return;
+  if(!S.running) return;
   const lang=S.cur, x=S.interim[lang]; if(!x) return;
-  const confirmed = LID.state!=='ready' || (LIVE.sure && LIVE.lang===lang && LIVE.at>=(S.start[lang]||0));
-  if(!confirmed) return;
+  /* only when the language detector is working and has just confirmed this language (no look-alike nonsense) */
+  if(LID.state!=='ready' || !(LIVE.sure && LIVE.lang===lang && LIVE.at>=(S.start[lang]||0) && Date.now()-LIVE.at<3000)) return;
   const w=words(x), d=DRAFT[lang];
-  const calm=Date.now()-lastChange[lang]>1100;          /* nobody has changed these words for a second */
+  const calm=Date.now()-lastChange[lang]>600;           /* the words have not changed for half a second */
   const settled=calm ? w.length : w.length-2;            /* the last two words are still being recognized */
   const free=settled-d.used;
-  if(free>=8 || (calm && free>=3)){
-    const n=Math.min(free, 14);
-    const piece=w.slice(d.used, d.used+n); addRow(lang, piece.join(' '), d); d.src.push(...piece); d.used+=n;
+  if(free>=4 || (calm && free>=1)){
+    const piece=w.slice(d.used, settled); addPiece(lang, piece.join(' '), d); d.src.push(...piece); d.used=settled;
   }
 }
 const norm=x=>x.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
-/* position in the final words right after the last written words, or -1 if they cannot be found */
+/* position in w right after the words that end src, or -1 if they cannot be found */
 function align(src, w){
   if(!src.length) return 0;
   const tail=src.slice(-3).map(norm), guess=src.length;
@@ -314,44 +345,36 @@ function align(src, w){
   }
   return bestScore>=Math.min(2, tail.length) ? best : -1;
 }
-/* the phrase is finished and its language confirmed: write the rest of it */
+/* the phrase is finished and its language confirmed: add whatever was not written yet */
 function addLine(lang, text, draft){
   draft = draft || newDraft();
   const w=words(text);
-  /* words already written stay as they are; find where they end in the final text (the recognizer may have
-     merged or split a few words), so that no word is lost and none is written twice */
   let from=draft.used ? align(draft.src, w) : 0;
   if(from<0) from=Math.min(draft.used, w.length);
-  let rest=w.slice(from);
-  while(rest.length){ const n=rest.length>14?10:rest.length; addRow(lang, rest.slice(0,n).join(' ')); rest=rest.slice(n); }
+  const rest=w.slice(from); if(rest.length) addPiece(lang, rest.join(' '));
 }
 
-/* ---------- drawing: rows are only ever added at the bottom ---------- */
-function fillRow(r){
-  if(!r.el) return;
-  r.el.firstChild.textContent=r.o;
-  r.el.lastChild.textContent=r.tr||'…'; r.el.lastChild.classList.toggle('wait', !r.tr);
-  follow(r.lang);
+/* ---------- drawing: text is only ever added at the end ---------- */
+function paraEl(p){
+  const el=document.createElement('div'); el.className='para';
+  el.innerHTML='<div class="src"><span></span><span class="tail"></span></div><div class="trl"><span></span><span class="tail"></span></div>';
+  p.el=el; return el;
 }
-function rowEl(r){
-  const el=document.createElement('div'); el.className='row'+(r.gap?' gap':'');
-  const o=document.createElement('div'); o.className='src'; const t=document.createElement('div'); t.className='trl';
-  el.append(o,t); r.el=el; fillRow(r); return el;
-}
+function appendSrc(p, t){ if(!p.el) return; const sp=p.el.querySelector('.src span'); sp.append((sp.textContent?' ':'')+t); }
+function appendTr(p, t){ if(!p.el) return; const sp=p.el.querySelector('.trl span'); sp.append((sp.textContent?' ':'')+t); follow(p.lang); }
 const VIEW={};
 function panelParts(lang){
   if(VIEW[lang]) return VIEW[lang];
-  const box=$('t-'+lang), rows=document.createElement('div'), live=document.createElement('div'), hint=document.createElement('p'), pad=document.createElement('div');
-  rows.className='rows'; live.className='row live'; live.innerHTML='<div class="src"></div><div class="trl wait">…</div>';
+  const box=$('t-'+lang), list=document.createElement('div'), hint=document.createElement('p'), pad=document.createElement('div');
   hint.className='hint'; hint.textContent=LANGS[lang].hint; pad.className='pad';
-  box.replaceChildren(hint, rows, live, pad);
-  const v=VIEW[lang]={box, rows, live, hint, follow:true};
+  box.replaceChildren(hint, list, pad);
+  const v=VIEW[lang]={box, list, hint, follow:true, tailP:null};
   /* if you scroll up to re-read something, the text stays where you put it until you come back down */
-  const userScroll=()=>setTimeout(()=>{ v.follow = endOf(v) - (box.scrollTop+box.clientHeight) < 160; }, 60);
+  const userScroll=()=>setTimeout(()=>{ v.follow = endOf(v) - (v.box.scrollTop+v.box.clientHeight) < 160; }, 60);
   box.addEventListener('wheel', userScroll, {passive:true}); box.addEventListener('touchmove', userScroll, {passive:true}); box.addEventListener('keydown', userScroll);
   return v;
 }
-function endOf(v){ const el=v.live.style.display==='none' ? v.rows : v.live; return el.offsetTop+el.offsetHeight; }
+function endOf(v){ return v.list.offsetTop+v.list.offsetHeight; }
 /* scrolling: only when the text reaches the bottom edge, then a smooth glide that frees a third of the panel */
 function follow(lang){
   const v=VIEW[lang]; if(!v || !v.follow) return;
@@ -360,14 +383,27 @@ function follow(lang){
 }
 function renderPanel(lang){
   const v=panelParts(lang);
-  for(const r of ROWS[lang]) if(!r.el){ r.lang=lang; v.rows.append(rowEl(r)); }
-  /* the words being spoken are shown (faint, at the bottom) only once their language is confirmed */
+  for(const p of PARAS[lang]) if(!p.el){ const el=paraEl(p); el.querySelector('.src span').textContent=p.src; el.querySelector('.trl span').textContent=p.shown; v.list.append(el); }
+  /* the words being spoken right now: faint, at the end of the current paragraph (only once the language is confirmed) */
   const ok = LID.state!=='ready' || (LIVE.sure && LIVE.lang===lang && LIVE.at>=(S.start[lang]||0));
   const x = S.running && S.cur===lang && ok ? S.interim[lang] : '';
   const tail = x ? words(x).slice(DRAFT[lang].used).join(' ') : '';
-  v.live.style.display = tail ? '' : 'none';
-  if(tail && v.live.firstChild.textContent!==tail) v.live.firstChild.textContent=tail;
-  v.hint.style.display = ROWS[lang].length || tail ? 'none' : '';
+  let p=PARAS[lang][PARAS[lang].length-1];
+  if(tail && !(p && Date.now()-p.last<5000 && lastPieceLang===lang)){
+    /* a new paragraph is about to start: show the words in an empty one */
+    if(!v.tmp){ v.tmp=paraEl({}); v.list.append(v.tmp); }
+    p={el:v.tmp};
+  } else if(v.tmp && (!tail || p)){ if(!tail || p.el!==v.tmp){ v.tmp.remove(); v.tmp=null; } }
+  if(v.tailP && v.tailP!==(p&&p.el)){ v.tailP.querySelector('.src .tail').textContent=''; v.tailP.querySelector('.trl .tail').textContent=''; v.tailP=null; }
+  if(p && p.el){
+    const st=p.el.querySelector('.src .tail'), tt=p.el.querySelector('.trl .tail');
+    const want=tail ? (p.el.querySelector('.src span').textContent?' ':'')+tail : '';
+    if(st.textContent!==want) st.textContent=want;
+    const pend = tail || (p.pieces && p.pieces.some(x=>!x.out)) ? ' …' : '';
+    if(tt.textContent!==pend) tt.textContent=pend;
+    v.tailP = tail||pend ? p.el : null;
+  }
+  v.hint.style.display = PARAS[lang].length || tail ? 'none' : '';
   $('p-'+lang).classList.toggle('speaking', !!tail);
   follow(lang);
 }
