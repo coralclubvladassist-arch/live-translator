@@ -202,32 +202,50 @@ function liveTick(){
     if(r.sure && r.lang!==S.cur){ S.cur=r.lang; render(); if(S.interim[r.lang]) liveTranslate(); } });
 }
 
-/* ---------- phrase decisions: show the phrase at once, correct its language if the detector disagrees ---------- */
-let pending=[], pendT=null, lastWin={lang:null,at:0};
+/* ---------- phrase decisions: a phrase goes into a panel only after the detector has confirmed its language ----------
+   Both engines write down every phrase: the one in the right language gives the real text, the other one
+   gives look-alike nonsense in its own language. The detector listens to the audio of the phrase and keeps
+   only the version in the language really spoken; the nonsense version is thrown away. */
+let pending=[], pendT=null, lastWin={lang:null,at:0}, deciding=false, awaiting=null;
 function onFinal(lang, text, conf){
   const now=Date.now();
-  /* drop only the other engine's late copy of the phrase just decided (it arrives within ~1 s); a real reply in the other language is kept */
-  if(lastWin.lang && lang!==lastWin.lang && now-lastWin.at<1200) return;
+  /* the other engine's copy of the phrase just decided arrives within ~1.5 s: drop it */
+  if(lastWin.lang && lang!==lastWin.lang && now-lastWin.at<1500) return;
+  /* waiting for the right-language version of a phrase: here it is */
+  if(awaiting && lang===awaiting.lang){ const w=awaiting; awaiting=null; clearTimeout(w.timer); commit(lang, text); return; }
   pending.push({lang,text,conf,t:now,start:S.start[lang]||now});
   clearTimeout(pendT); pendT=setTimeout(resolve, 600);
 }
-function resolve(){
-  const batch=pending; pending=[]; if(!batch.length) return;
-  const by={}; for(const p of batch){ (by[p.lang] ||= {text:[],conf:0,n:0}); by[p.lang].text.push(p.text); by[p.lang].conf+=p.conf; by[p.lang].n++; }
-  const secs=(Date.now()-Math.min(...batch.map(p=>p.start)))/1000+0.4;
-  /* first guess: what the live detector heard during this phrase, else the engine that is more confident */
-  const began=Math.min(...batch.map(p=>p.start));
-  let win = (LIVE.at>began && LIVE.sure && by[LIVE.lang]) ? LIVE.lang : null;
-  if(!win){ let best=-1; for(const l of Object.keys(by)){ const sc=by[l].conf/by[l].n; if(sc>best){ best=sc; win=l; } } }
-  S.cur=win; lastWin={lang:win, at:Date.now()};
-  S.interim.ru=''; S.interim.en=''; S.start.ru=0; S.start.en=0;
-  const line=addLine(win, by[win].text.join(' '));
-  const other=Object.keys(by).find(l=>l!==win);
-  if(other){ detect(lastAudio(Math.max(1.5,secs)), true).then(r=>{
-    if(r && r.sure && r.lang===other){ S.cur=other; lastWin={lang:other, at:Date.now()}; relabel(line, other, by[other].text.join(' ')); }
-  }); }
+function commit(lang, text){
+  S.cur=lang; lastWin={lang, at:Date.now()};
+  addLine(lang, text);
 }
-async function relabel(l, lang, text){ l.lang=lang; l.orig=clean(text); l.tr=''; render(); l.tr=await translate(l.orig, lang); render(); refine(lang); }
+async function resolve(){
+  if(deciding){ clearTimeout(pendT); pendT=setTimeout(resolve, 200); return; }
+  const batch=pending; pending=[]; if(!batch.length) return;
+  deciding=true;
+  const by={}; for(const p of batch){ (by[p.lang] ||= {text:[],conf:0,n:0}); by[p.lang].text.push(p.text); by[p.lang].conf+=p.conf; by[p.lang].n++; }
+  const began=Math.min(...batch.map(p=>p.start));
+  const secs=(Date.now()-began)/1000+0.4;
+  let win=null;
+  /* 1) ask the detector about this very phrase */
+  const r=await detect(lastAudio(Math.max(1.2,Math.min(secs,10))), true);
+  if(r && r.sure) win=r.lang;
+  /* 2) else what the live detector heard while the phrase was spoken */
+  else if(LIVE.at>began && LIVE.sure) win=LIVE.lang;
+  deciding=false;
+  S.interim.ru=''; S.interim.en=''; S.start.ru=0; S.start.en=0;
+  if(win && by[win]){ commit(win, by[win].text.join(' ')); return; }
+  if(win && !by[win]){
+    /* only the nonsense version has arrived: wait up to 2.5 s for the real one, otherwise drop it */
+    lastWin={lang:win, at:0};
+    awaiting={lang:win, timer:setTimeout(()=>{ awaiting=null; }, 2500)};
+    return;
+  }
+  /* 3) no detector (still loading or unavailable): the engine that is more confident */
+  let best=-1; for(const l of Object.keys(by)){ const sc=by[l].conf/by[l].n+(l===S.cur?0.05:0); if(sc>best){ best=sc; win=l; } }
+  commit(win, by[win].text.join(' '));
+}
 
 function addLine(lang, text){
   const src=clean(text);
