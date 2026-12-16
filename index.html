@@ -115,7 +115,7 @@ async function translateRaw(text, from){
    Speech recognition runs in Russian and English at the same time; a small Whisper model listens
    to the audio and says which language it really was. It runs in a separate worker thread so the
    page never freezes, and it is downloaded as soon as the page opens. */
-const LID={state:'idle', worker:null, busy:false, wait:new Map(), seq:0};
+const LID={state:'idle', worker:null, busy:false, wait:new Map(), seq:0, next:null};
 const WORKER_SRC=`
 import * as m from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js';
 m.env.allowLocalModels=false;
@@ -151,22 +151,29 @@ function loadLID(){
     LID.worker.onmessage=e=>{ const d=e.data;
       if(d.type==='ready'){ LID.state='ready'; idleStatus(); }
       else if(d.type==='failed'){ console.warn('Language detector unavailable', d.error); LID.state='failed'; idleStatus(); }
-      else if(d.type==='result'){ LID.busy=false; const f=LID.wait.get(d.id); LID.wait.delete(d.id); f && f(d.error?null:d); }
+      else if(d.type==='result'){ LID.busy=false; const f=LID.wait.get(d.id); LID.wait.delete(d.id); f && f(d.error?null:d); nextJob(); }
     };
     LID.worker.onerror=e=>{ console.warn('Language detector unavailable', e.message); LID.state='failed'; LID.busy=false; for(const f of LID.wait.values()) f(null); LID.wait.clear(); idleStatus(); };
   }catch(e){ LID.state='failed'; idleStatus(); }
 }
 /* one detection at a time; a live check is skipped when the worker is busy, so nothing piles up */
+/* at most one job running and one waiting: an older waiting job gives way to a newer one, so nothing piles up */
 function detect(x, urgent){
   if(LID.state!=='ready' || !x || x.length<16000*0.6) return Promise.resolve(null);
   if(LID.busy && !urgent) return Promise.resolve(null);
   return new Promise(res=>{
-    const id=++LID.seq;
-    const t=setTimeout(()=>{ if(LID.wait.has(id)){ LID.wait.delete(id); res(null); } }, 4000);
-    LID.wait.set(id, r=>{ clearTimeout(t); if(!r) return res(null); const lang=r.ru>r.en?'ru':'en'; res({lang, margin:Math.abs(r.ru-r.en), sure:Math.abs(r.ru-r.en)>1}); /* natural speech gives a gap of 5-10 */ });
-    LID.busy=true; LID.worker.postMessage({id, x}, [x.buffer]);
+    const job={x, res:r=>{ if(!r) return res(null); const lang=r.ru>r.en?'ru':'en'; res({lang, margin:Math.abs(r.ru-r.en), sure:Math.abs(r.ru-r.en)>1}); /* natural speech gives a gap of 5-10 */ }};
+    if(LID.busy){ if(LID.next) LID.next.res(null); LID.next=job; return; }
+    sendJob(job);
   });
 }
+function sendJob(job){
+  const id=++LID.seq;
+  const t=setTimeout(()=>{ if(LID.wait.has(id)){ LID.wait.delete(id); LID.busy=false; job.res(null); nextJob(); } }, 4000);
+  LID.wait.set(id, r=>{ clearTimeout(t); job.res(r); });
+  LID.busy=true; LID.worker.postMessage({id, x:job.x}, [job.x.buffer]);
+}
+function nextJob(){ if(!LID.busy && LID.next){ const j=LID.next; LID.next=null; sendJob(j); } }
 
 /* ---------- audio ring buffer: last 15 s of call audio at 16 kHz, collected off the main thread ---------- */
 const RING_RATE=16000; let ring=null, ringPos=0, ringFilled=0, ringNode=null;
@@ -195,7 +202,7 @@ function lastAudio(seconds){
 /* runs again as soon as the previous check is done, so a switch of language is noticed within about a second */
 let liveTimer=null; const LIVE={lang:null, at:0, sure:false};
 function liveTick(){
-  if(!S.running || LID.busy || !(S.interim.ru || S.interim.en)) return;
+  if(!S.running || LID.busy || LID.next || Date.now()-LIVE.at<1200 || !(S.interim.ru || S.interim.en)) return;
   const began=Math.min(...['ru','en'].map(l=>S.start[l]||Infinity));
   const secs=Math.min(3, Math.max(0.8, (Date.now()-began)/1000+0.3));
   detect(lastAudio(secs)).then(r=>{ if(!r) return; LIVE.lang=r.lang; LIVE.at=Date.now(); LIVE.sure=r.sure;
@@ -228,11 +235,15 @@ async function resolve(){
   const began=Math.min(...batch.map(p=>p.start));
   const secs=(Date.now()-began)/1000+0.4;
   let win=null;
-  /* 1) ask the detector about this very phrase */
-  const r=await detect(lastAudio(Math.max(1.2,Math.min(secs,10))), true);
-  if(r && r.sure) win=r.lang;
-  /* 2) else what the live detector heard while the phrase was spoken */
-  else if(LIVE.at>began && LIVE.sure) win=LIVE.lang;
+  /* 1) the live check already confirmed this phrase's language a moment ago: no need to ask again */
+  if(LIVE.sure && LIVE.at>began && Date.now()-LIVE.at<2500 && by[LIVE.lang]) win=LIVE.lang;
+  else {
+    /* 2) ask the detector about this very phrase */
+    const r=await detect(lastAudio(Math.max(1.2,Math.min(secs,10))), true);
+    if(r && r.sure) win=r.lang;
+    /* 3) else what the live detector heard while the phrase was spoken */
+    else if(LIVE.at>began && LIVE.sure) win=LIVE.lang;
+  }
   deciding=false;
   S.interim.ru=''; S.interim.en=''; S.start.ru=0; S.start.en=0;
   if(win && by[win]){ commit(win, by[win].text.join(' ')); return; }
@@ -250,7 +261,7 @@ async function resolve(){
 function addLine(lang, text){
   const src=clean(text);
   const l={lang, orig:src, tr:S.liveTr[lang]||'', t:Date.now()};
-  S.liveTr[lang]=''; S.lines.push(l); render();
+  S.liveTr[lang]=''; S.lines.push(l); if(S.lines.length>800) S.lines.splice(0, S.lines.length-800); render();
   translate(src, lang).then(tr=>{ if(l.orig===src){ l.tr=tr; render(); refine(lang); } });
   return l;
 }
@@ -282,30 +293,46 @@ async function liveTranslate(){
 }
 
 /* ---------- rendering: two panels of continuous text ---------- */
+/* only the paragraphs that changed are redrawn; the rest of the text stays untouched */
+const VIEW={ru:new Map(), en:new Map()};
+function para(orig, tr, liveOrig, liveTr){
+  const el=document.createElement('div'); el.className='para';
+  const o=document.createElement('div'); o.className='src'; o.textContent=orig;
+  const t=document.createElement('div'); t.className='trl'; t.textContent=tr;
+  if(liveOrig!=null){ const a=document.createElement('span'); a.className='tail'; a.textContent=(orig?' ':'')+liveOrig; o.append(a);
+    const b=document.createElement('span'); b.className='tail'; b.textContent=(tr?' ':'')+(liveTr||'…'); t.append(b); }
+  el.append(o,t); return el;
+}
 function renderPanel(lang){
-  const box=$('t-'+lang), top0=box.scrollTop, stick=box.scrollHeight-box.scrollTop-box.clientHeight<140;
-  const frag=document.createDocumentFragment();
+  const box=$('t-'+lang), stick=box.scrollHeight-box.scrollTop-box.clientHeight<140, top0=box.scrollTop;
   const ps=paragraphs(lang).slice(-80);
   const live = S.running && S.cur===lang && S.interim[lang];
-  if(!ps.length && !live){ const h=document.createElement('p'); h.className='hint'; h.textContent=LANGS[lang].hint; frag.append(h); }
-  /* each paragraph: the original (semi-transparent) and the translation under it */
-  const para=(orig, tr, liveOrig, liveTr)=>{
-    const el=document.createElement('div'); el.className='para';
-    const o=document.createElement('div'); o.className='src'; o.textContent=orig;
-    const t=document.createElement('div'); t.className='trl'; t.textContent=tr;
-    if(liveOrig!=null){ const a=document.createElement('span'); a.className='tail'; a.textContent=(orig?' ':'')+liveOrig; o.append(a);
-      const b=document.createElement('span'); b.className='tail'; b.textContent=(tr?' ':'')+(liveTr||'…'); t.append(b); }
-    el.append(o,t); return el;
-  };
-  const glue=!!live && ps.length && Date.now()-ps[ps.length-1].end<8000;
+  const glue = !!live && ps.length && Date.now()-ps[ps.length-1].end<8000;
+  const want=[];
   ps.forEach((p,i)=>{
     const bt=S.btr[p.key];
     const tr=(bt?[bt.tr, ...p.items.slice(bt.n).map(l=>l.tr||'…')]:p.items.map(l=>l.tr||'…')).join(' ');
     const orig=p.items.map(l=>l.orig).join(' ');
-    frag.append(glue && i===ps.length-1 ? para(orig, tr, S.interim[lang], S.liveTr[lang]) : para(orig, tr));
+    const lo = glue && i===ps.length-1 ? S.interim[lang] : null, lt = lo!=null ? S.liveTr[lang] : null;
+    want.push({key:p.key, args:[orig,tr,lo,lt]});
   });
-  if(live && !glue) frag.append(para('', '', S.interim[lang], S.liveTr[lang]));
-  box.replaceChildren(frag);
+  if(live && !glue) want.push({key:'live', args:['', '', S.interim[lang], S.liveTr[lang]]});
+  if(!want.length) want.push({key:'hint', hint:true});
+  const cache=VIEW[lang], nodes=[];
+  for(const w of want){
+    const sig = w.hint ? 'hint' : w.args.map(x=>x==null?'\u0000':x).join('\u0001');
+    let n=cache.get(w.key);
+    if(!n || n._sig!==sig){
+      if(w.hint){ n=document.createElement('p'); n.className='hint'; n.textContent=LANGS[lang].hint; }
+      else n=para(...w.args);
+      n._sig=sig; cache.set(w.key, n);
+    }
+    nodes.push(n);
+  }
+  const keys=new Set(want.map(w=>w.key)); for(const k of [...cache.keys()]) if(!keys.has(k)) cache.delete(k);
+  const kids=box.children; let same=kids.length===nodes.length;
+  for(let i=0; same && i<nodes.length; i++) if(kids[i]!==nodes[i]) same=false;
+  if(!same) box.replaceChildren(...nodes);
   box.scrollTop = stick ? box.scrollHeight : top0;
   $('p-'+lang).classList.toggle('speaking', !!live);
 }
