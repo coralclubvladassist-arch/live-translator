@@ -202,14 +202,15 @@ function lastAudio(seconds){
 
 /* ---------- live detection while someone is speaking ---------- */
 /* runs again as soon as the previous check is done, so a switch of language is noticed within about a second */
-let liveTimer=null; const LIVE={lang:null, at:0, sure:false};
+let liveTimer=null; const LIVE={lang:null, at:0, sure:false, asked:0};
 function liveTick(){
-  if(!S.running || LID.busy || LID.next || !(S.interim.ru || S.interim.en)) return;
-  const began=Math.min(...['ru','en'].map(l=>S.start[l]||Infinity));
-  /* a new speaker is checked right away; the same speaker at most every 1.2 s */
-  if(LIVE.at>=began && Date.now()-LIVE.at<1200) return;
-  const secs=Math.min(3, Math.max(0.8, (Date.now()-began)/1000+0.3));
-  detect(lastAudio(secs)).then(r=>{ if(!r) return; LIVE.lang=r.lang; LIVE.at=Date.now(); LIVE.sure=r.sure;
+  if(!S.running || LID.next || !(S.interim.ru || S.interim.en)) return;
+  const began=Math.min(...['ru','en'].map(l=>S.start[l]||Infinity)), el=(Date.now()-began)/1000;
+  const fresh=LIVE.at>=began;
+  if(fresh){ if(LID.busy || Date.now()-LIVE.at<1200) return; }        /* same speaker: at most every 1.2 s */
+  else { if(el<0.7 || LIVE.asked===began) return; LIVE.asked=began; } /* new speaker: checked after 0.7 s of his voice, without waiting in line */
+  const secs=fresh ? Math.min(3, el+0.3) : Math.max(0.7, el+0.1);
+  detect(lastAudio(secs), !fresh).then(r=>{ if(!r){ if(!fresh) LIVE.asked=0; return; } LIVE.lang=r.lang; LIVE.at=Date.now(); LIVE.sure=r.sure;
     if(r.sure && r.lang!==S.cur){ S.cur=r.lang; render(); } chunkTick(); });
 }
 
@@ -330,9 +331,10 @@ function chunkTick(){
   if(LID.state!=='ready' || !(LIVE.sure && LIVE.lang===lang && (LIVE.at>=(S.start[lang]||0) ? Date.now()-LIVE.at<4000 : Date.now()-LIVE.at<2500))) return;
   const w=words(x), d=DRAFT[lang];
   const calm=Date.now()-lastChange[lang]>600;           /* the words have not changed for half a second */
-  const settled=calm ? w.length : w.length-2;            /* the last two words are still being recognized */
+  /* the last words are still being recognized; the first piece of a phrase goes out sooner (after 2-3 words) */
+  const settled=calm ? w.length : w.length-(d.used ? 2 : 1);
   const free=settled-d.used;
-  if(free>=4 || (calm && free>=1)){
+  if(free>=(d.used ? 4 : 2) || (calm && free>=1)){
     const piece=w.slice(d.used, settled); addPiece(lang, piece.join(' '), d); d.src.push(...piece); d.used=settled;
   }
 }
@@ -525,7 +527,7 @@ async function start(){
   S.running=true; $('go').classList.add('on'); $('goTx').textContent='Stop';
   showListening();
   recs=['ru','en'].map(l=>makeRec(l, mixTrack.clone()));
-  clearInterval(liveTimer); liveTimer=setInterval(()=>{ liveTick(); chunkTick(); }, 250);
+  clearInterval(liveTimer); liveTimer=setInterval(()=>{ liveTick(); chunkTick(); }, 120);
   render();
 }
 function stop(){
